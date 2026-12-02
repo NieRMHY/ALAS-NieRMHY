@@ -11,11 +11,31 @@ from types import SimpleNamespace
 import numpy as np
 
 import module.config.server as server
-
-server.server = 'en'
-
+from module.base.template import Template
 from module.base.utils import load_image
 from module.island.island_pearl_sell import IslandPearlSell
+
+_previous_server = None
+_original_template = None
+
+
+def setUpModule():
+    # Modify by MHY, EN 只在模块测试期间启用，并重建按服务器选图的模板；
+    # 不再在导入时改 server，避免后续测试模块被锁到 EN 资源。
+    global _previous_server, _original_template
+    from module.island import island_pearl_sell
+    _previous_server = server.server
+    server.server = 'en'
+    _original_template = island_pearl_sell.TEMPLATE_ISLAND_PEARL_RANK_VISIT
+    island_pearl_sell.TEMPLATE_ISLAND_PEARL_RANK_VISIT = Template(
+        file=_original_template.raw_file)
+
+
+def tearDownModule():
+    from module.island import island_pearl_sell
+    island_pearl_sell.TEMPLATE_ISLAND_PEARL_RANK_VISIT = _original_template
+    server.server = _previous_server
+
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'pearl_rank' / 'friend_rank_visit.png'
 

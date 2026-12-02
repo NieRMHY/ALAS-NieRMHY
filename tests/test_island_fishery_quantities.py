@@ -14,11 +14,13 @@ NOW = datetime(2026, 9, 20, 12)
 
 class FisheryUI:
     def __init__(self, demand=None, fry_stock=None, positions=3, default_posts=0, working=None,
-                 default_fish='yellowfin_tuna'):
+                 default_fish='yellowfin_tuna', cross_values=None):
         config = SimpleNamespace(
             IslandFishery_Positions=positions, IslandFishery_PlantYellowfinTuna=default_posts,
             IslandFishery_DefaultFish=default_fish,
             IslandFishery_RancherFilter='WorkerJuu', task_delay=Mock(),
+            # 冬季任务叠加走 cross_get；没有 cross_get 时 island_winter_resources 按缺键处理
+            cross_get=lambda key, default=None: (cross_values or {}).get(key, default),
         )
         for name in ('Bass', 'YellowfinTuna', 'Shell', 'Shrimp', 'Crab', 'Crayfish', 'Squid', 'SeaCucumber',
                      'KoiCarp', 'Mackerel', 'Catfish', 'CommonCarp', 'Tuna', 'Salmon', 'RedSeaBream', 'BlackPorgy'):
@@ -129,6 +131,77 @@ class IslandFisheryQuantityTests(unittest.TestCase):
                     self.assertEqual(ui.orders, [(product, capacity)])
                     self.assertEqual(sum(quantity for _, quantity in ui.buys), max(0, capacity - stock))
                     self.assertEqual(ui.fishery.to_plant_list, [])
+
+    def meat_ui(self, owned, working=None, freshwater=100, saltwater=0, cross_values=None):
+        ui = FisheryUI(positions=2, default_posts=2, working=working, cross_values=cross_values)
+        ui.fishery.config.IslandFishery_MinFreshwaterFishMeat = freshwater
+        ui.fishery.config.IslandFishery_MinSaltwaterFishMeat = saltwater
+        ui.fishery.run_fish_meat_exchange = Mock(return_value=owned)
+        return ui
+
+    def test_fish_meat_shortfall_farms_best_freshwater_fish_before_default(self):
+        # 39/100 freshwater meat: 61 short, Sea Bass gives 3 meat per fish and 6 fish per fry
+        # -> 21 fish -> 4 fry, ahead of the default Yellowfin Tuna
+        ui = self.meat_ui({2521: 39})
+        ui.run()
+        ui.fishery.run_fish_meat_exchange.assert_called_once()
+        self.assertEqual(ui.orders, [('bass', 4), ('yellowfin_tuna', 5)])
+
+    def test_fish_meat_shortfall_counts_fish_already_farming(self):
+        # a post already farming 4 Sea Bass fry covers the shortfall
+        ui = self.meat_ui({2521: 39}, working={0: ('bass', 4)})
+        ui.run()
+        self.assertEqual(ui.orders, [('yellowfin_tuna', 5)])
+
+    def test_fish_meat_target_met_or_unknown_adds_no_fish(self):
+        for owned in ({2521: 100}, {2521: None}, {}):
+            with self.subTest(owned=owned):
+                ui = self.meat_ui(owned)
+                ui.run()
+                self.assertEqual(ui.orders, [('yellowfin_tuna', 5), ('yellowfin_tuna', 5)])
+
+    def test_saltwater_fish_meat_shortfall_farms_yellowfin_tuna(self):
+        # Yellowfin Tuna: 18 meat per fish, 2 fish per fry -> 50 short = 3 fish = 2 fry
+        ui = self.meat_ui({2521: 100, 2522: 0}, saltwater=50)
+        ui.run()
+        self.assertEqual(ui.orders, [('yellowfin_tuna', 2), ('yellowfin_tuna', 5)])
+
+    def test_fish_meat_exchange_keeps_the_fish_baseline(self):
+        ui = self.meat_ui({})
+        ui.fishery.fishery_threshold['bass'] = 7
+        ui.fishery._run_fish_meat_exchange()
+        keep = ui.fishery.run_fish_meat_exchange.call_args.kwargs['keep']
+        self.assertEqual(keep[5007], 7)
+
+    def test_winter_fish_meat_only_raises_the_exchange_target(self):
+        # 冬季需求 200 + 缓冲 100 = 300、日常下限 100：兑换到 300，但补苗仍按 100 判断，
+        # 已有 120 不产生缺口，空闲岗位不因冬季目标被占用
+        winter = {
+            'IslandPlan.IslandPlan.Season': 'winter',
+            'IslandSeasonPlan.IslandSeasonPlan.Need_freshwater_fish_meat': 200,
+        }
+        ui = self.meat_ui({2521: 120}, cross_values=winter)
+        ui.run()
+        targets = ui.fishery.run_fish_meat_exchange.call_args.args[0]
+        self.assertEqual(targets[2521], 300)
+        self.assertEqual(ui.orders, [('yellowfin_tuna', 5), ('yellowfin_tuna', 5)])
+
+        # 对照：没有冬季叠加时兑换目标就是日常下限
+        plain = self.meat_ui({2521: 120})
+        plain.run()
+        self.assertEqual(plain.fishery.run_fish_meat_exchange.call_args.args[0][2521], 100)
+
+    def test_winter_fish_meat_does_not_occupy_breeding_posts(self):
+        # 日常下限 0 时，冬季 300 的目标只兑换不养殖
+        winter = {
+            'IslandPlan.IslandPlan.Season': 'winter',
+            'IslandSeasonPlan.IslandSeasonPlan.Need_freshwater_fish_meat': 200,
+        }
+        ui = self.meat_ui({2521: 300}, freshwater=0, cross_values=winter)
+        ui.run()
+        self.assertEqual(ui.fishery.run_fish_meat_exchange.call_args.args[0][2521], 300)
+        self.assertEqual(ui.fishery.to_plant_list, [])
+        self.assertEqual(ui.orders, [('yellowfin_tuna', 5), ('yellowfin_tuna', 5)])
 
     def test_multiple_posts_target_exact_remaining_demand(self):
         for demand, quantities in ((1, [1]), (6, [5, 1]), (10, [5, 5]), (11, [5, 5, 1]),

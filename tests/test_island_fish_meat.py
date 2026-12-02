@@ -124,5 +124,57 @@ class GotoPageTest(unittest.TestCase):
         exchanger.ui_ensure.assert_called_once_with(fm.page_island)
 
 
+class RunExchangeTest(unittest.TestCase):
+    """Audit：兑换无论成功、失败还是无目标，都要回到正确页面再继续渔场流程。"""
+
+    @staticmethod
+    def exchanger(results):
+        from unittest.mock import Mock
+
+        class Exchanger(fm.IslandFishMeatExchange):
+            def __init__(self):
+                self.results = results
+                self.left = 0
+                self.calls = []
+
+            def exchange_fish_meat(self, meat_id, target, keep=None):
+                self.calls.append((meat_id, target, keep))
+                return self.results[meat_id]
+
+            def _leave_fish_meat_page(self):
+                self.left += 1
+                return True
+
+        exchanger = Exchanger()
+        exchanger.device = Mock()
+        return exchanger
+
+    def test_returns_owned_and_leaves_the_page(self):
+        exchanger = self.exchanger({fm.FRESHWATER_FISH_MEAT: 39, fm.SALTWATER_FISH_MEAT: 0})
+        with unittest.mock.patch.object(fm, 'logger'):
+            owned = exchanger.run_fish_meat_exchange(
+                {fm.FRESHWATER_FISH_MEAT: 100, fm.SALTWATER_FISH_MEAT: 50}, keep={5007: 7})
+        self.assertEqual(owned, {fm.FRESHWATER_FISH_MEAT: 39, fm.SALTWATER_FISH_MEAT: 0})
+        self.assertEqual(exchanger.calls, [(fm.FRESHWATER_FISH_MEAT, 100, {5007: 7}),
+                                           (fm.SALTWATER_FISH_MEAT, 50, {5007: 7})])
+        self.assertEqual(exchanger.left, 1)
+
+    def test_failed_exchange_still_leaves_the_page(self):
+        # 淡水读取失败返回 None 后仍要兑换海水并返回岛屿主页，否则后续岗位流程停在商店页
+        exchanger = self.exchanger({fm.FRESHWATER_FISH_MEAT: None, fm.SALTWATER_FISH_MEAT: 60})
+        with unittest.mock.patch.object(fm, 'logger'):
+            owned = exchanger.run_fish_meat_exchange(
+                {fm.FRESHWATER_FISH_MEAT: 100, fm.SALTWATER_FISH_MEAT: 50})
+        self.assertEqual(owned, {fm.FRESHWATER_FISH_MEAT: None, fm.SALTWATER_FISH_MEAT: 60})
+        self.assertEqual(exchanger.left, 1)
+
+    def test_no_targets_does_not_navigate(self):
+        exchanger = self.exchanger({})
+        with unittest.mock.patch.object(fm, 'logger'):
+            self.assertEqual(exchanger.run_fish_meat_exchange({fm.FRESHWATER_FISH_MEAT: 0}), {})
+        self.assertEqual(exchanger.calls, [])
+        self.assertEqual(exchanger.left, 0)
+
+
 if __name__ == '__main__':
     unittest.main()
