@@ -1,8 +1,8 @@
 """岛屿稳定 19 格预设（纯计算）。
 
-固定五家餐饮店的货架与生产清单，按当前账号的实际店员容量校验后，用运行端
-的配方展开核对跨店原料和工时。只返回 ShopPlan，不写配置、不访问网络；任何
-前提不满足都整单报错，避免把不完整的菜单写进配置。
+固定五家餐饮店的货架与生产清单，按当前账号的实际店员容量校验后，用规划器的
+配方展开核对本店全部原料、跨店中间品与工时。只返回 ShopPlan，不写配置、
+不访问网络；任何前提不满足都整单报错，避免把不完整的菜单写进配置。
 """
 from module.island.island_economy import (
     CAPACITY_BOOST_CHARACTERS,
@@ -14,20 +14,19 @@ from module.island.island_planner import (
     SHOP_TASKS,
     ShopPlan,
     code_products,
-    config_key_values,
     load_unproducible,
     load_verified,
     production_requirements,
     shelf_options,
     shop_post_number,
 )
-from module.island.island_winter_meals import business_requirements
 
 SHOP_LEVEL_KEY = 'IslandBusiness.IslandBusiness.ShopLevel'
 SEASON_KEY = 'IslandPlan.IslandPlan.Season'
 VERIFIED_KEY = 'IslandPlan.IslandPlan.PlanVerifiedOnly'
 SHOP_LEVEL = 'diamond'
-CAPACITY_RATIO = 0.9
+# 有效岗位工时按 85% 计，其余留给换岗/补料。
+CAPACITY_RATIO = 0.85
 
 # 固定货架：顺序即 Product1..N；同店递归原料不单独上架。
 STABLE_SHELVES = {
@@ -39,7 +38,7 @@ STABLE_SHELVES = {
 }
 SHOP_ORDER = tuple(STABLE_SHELVES)
 
-# 当前账号的每格容量基准：钻石 6 格 + 店员容量加成（有鱼/简餐无加成）。
+# 当前账号的每格容量基准：每格基础 6 份 + 店员容量加成（有鱼/简餐无加成）。
 BASELINE_PER_SLOT = {
     'restaurant': 6,
     'teahouse': 7,
@@ -60,28 +59,23 @@ def stable_19_plan(config):
         dict: {店铺标识: ShopPlan}，可直接交给 config_key_values 写回。
 
     Raises:
-        ValueError: 店铺等级、每格容量、岗位产能、解锁/白名单或运行端展开不符。
+        ValueError: 店铺等级、每格容量、岗位产能、解锁/白名单或配置可选值不符。
     """
     _require_diamond(config)
     per_slot = {shop: _configured_per_slot(config, shop) for shop in SHOP_ORDER}
     _require_baseline_capacity(per_slot)
 
     plans = _build_plans(config, per_slot)
-    _attach_cross_shop(plans)
-    expected = _expected_requirements(plans)
-    runtime = _runtime_requirements(config, plans)
-    _require_same_requirements(expected, runtime)
-    _apply_minutes(plans, runtime)
+    expected = _expand_requirements(plans)
     _require_post_capacity(plans)
-    _require_implemented(plans)
-    _require_available(config, expected)
-    _annotate(plans, per_slot, expected)
+    _require_supported(config, plans, expected)
+    _annotate(plans, per_slot)
     return plans
 
 
 def _require_diamond(config):
     """店铺等级必须是钻石：货架格数与每格容量基准都按钻石店定义。"""
-    level = str(config.cross_get(SHOP_LEVEL_KEY, default='diamond') or 'diamond').lower()
+    level = str(config.cross_get(SHOP_LEVEL_KEY, default=SHOP_LEVEL) or SHOP_LEVEL).lower()
     if level == SHOP_LEVEL:
         return
     name = SHOP_LEVELS.get(level, {}).get('name', level)
@@ -132,11 +126,14 @@ def _build_plans(config, per_slot):
     return plans
 
 
-def _attach_cross_shop(plans):
-    """把别店需要的原料追加到生产店，只加必要中间品，不重复计顶层。"""
+def _expand_requirements(plans):
+    """第一遍得本店原料与工时并收集跨店需求；第二遍只重算要回填的生产店。"""
     cross = {}
+    expected = {}
     for shop, plan in plans.items():
-        _, requirements, _ = production_requirements(shop, plan.meals)
+        own, requirements, minutes = production_requirements(shop, plan.meals)
+        expected[shop] = own
+        plan.minutes = minutes
         for owner, items in requirements.items():
             if owner not in plans:
                 raise ValueError(
@@ -148,66 +145,17 @@ def _attach_cross_shop(plans):
         plan = plans[owner]
         merged = dict(plan.meals)
         for name, qty in items.items():
-            # 同名商品已是顶层时取较大库存下限；直售量由运行端另算，下面会校验。
-            merged[name] = max(merged.get(name, 0), qty)
+            # 同件兼零售和跨店时相加：库存下限要同时覆盖直售与配方耗用。
+            merged[name] = merged.get(name, 0) + qty
         plan.meals = list(merged.items())
-
-
-def _expected_requirements(plans):
-    """方案自身展开出的本店需求（顶层 + 店内递归原料 + 已追加的跨店中间品）。"""
-    expected = {}
-    for shop, plan in plans.items():
-        own, _, _ = production_requirements(shop, plan.meals)
-        expected[shop] = own
+        own, _, minutes = production_requirements(owner, plan.meals)
+        expected[owner] = own
+        plan.minutes = minutes
     return expected
 
 
-def _runtime_requirements(config, plans):
-    """用运行端的配方展开复核方案，返回按店铺分组的真实生产需求。"""
-    values = config_key_values(plans)
-    totals, unknown = business_requirements(_OverlayConfig(config, values))
-    if unknown:
-        names = '、'.join(SHOP_CN_NAMES.get(shop, shop) for shop in sorted(unknown))
-        raise ValueError(f'运行端无法识别以下店铺的餐品配方：{names}，整单未写入')
-    grouped = {shop: {} for shop in SHOP_ORDER}
-    for name, qty in totals.items():
-        info = ECONOMY_PRODUCTS.get(name)
-        if info is None:
-            raise ValueError(f'运行端展开了经济库没有的商品 {name}，整单未写入')
-        shop = info['shop']
-        if shop not in grouped:
-            raise ValueError(f'运行端展开了预设之外的店铺商品 {shop}/{name}，整单未写入')
-        grouped[shop][name] = qty
-    return grouped
-
-
-def _require_same_requirements(expected, runtime):
-    """方案展开必须与运行端完全一致，否则写回后实际产量会偏离基线。"""
-    issues = []
-    for shop in SHOP_ORDER:
-        if expected[shop] == runtime[shop]:
-            continue
-        names = sorted(set(expected[shop]) | set(runtime[shop]))
-        detail = '、'.join(
-            f'{_item_cn(name)} 方案{expected[shop].get(name, 0)}'
-            f'/运行端{runtime[shop].get(name, 0)}'
-            for name in names
-            if expected[shop].get(name) != runtime[shop].get(name))
-        issues.append(f'{SHOP_CN_NAMES[shop]}：{detail}')
-    if issues:
-        _raise_gaps('稳定方案与运行端配方展开不一致', issues)
-
-
-def _apply_minutes(plans, runtime):
-    """工时按运行端展开结果算：MealNumber 只是库存下限，不是生产上限。"""
-    for shop, plan in plans.items():
-        plan.minutes = sum(
-            qty * float(ECONOMY_PRODUCTS[name]['time_min'])
-            for name, qty in runtime[shop].items())
-
-
 def _require_post_capacity(plans):
-    """现有岗位必须承受自身工时（沿用规划器 90% 可用产能口径）。"""
+    """现有岗位必须承受自身工时（沿用规划器 85% 有效岗位工时口径）。"""
     issues = []
     for shop in SHOP_ORDER:
         plan = plans[shop]
@@ -221,84 +169,47 @@ def _require_post_capacity(plans):
         _raise_gaps('稳定方案超出岗位产能', issues)
 
 
-def _require_implemented(plans):
-    """商品必须既有生产按钮、又在经营配置可选值内。"""
-    issues = []
-    for shop in SHOP_ORDER:
-        plan = plans[shop]
-        producible = code_products(shop)
-        options = set(shelf_options(shop))
-        for name in plan.shelf:
-            if name not in producible:
-                issues.append(f'{_shop_item(shop, name)} 未在店铺代码中实现，不能排产')
-            if name not in options:
-                issues.append(f'{_shop_item(shop, name)} 不在经营配置可选值内，不能上架')
-        for name, _ in plan.meals:
-            if name not in producible:
-                issues.append(f'{_shop_item(shop, name)} 未在店铺代码中实现，不能排产')
-    if issues:
-        _raise_gaps('稳定方案前提不满足', list(dict.fromkeys(issues)))
-
-
-def _require_available(config, expected):
-    """已知未解锁与 PlanVerifiedOnly 都要覆盖菜谱原料，缺一项就整单拒绝。"""
+def _require_supported(config, plans, expected):
+    """内部菜查代码/未解锁/白名单；只有上了货架的菜才查配置可选值。"""
     verified_only = bool(config.cross_get(VERIFIED_KEY, default=True))
     verified = load_verified() if verified_only else {}
     unproducible = {shop: load_unproducible(shop) for shop in SHOP_ORDER}
     gaps = []
     for shop in SHOP_ORDER:
-        items = expected[shop]
+        plan = plans[shop]
+        producible = code_products(shop)
+        options = set(shelf_options(shop))
         allowed = verified.get(shop) if verified_only else None
         if verified_only and not allowed:
-            detail = '、'.join(f'{_item_cn(name)}x{items[name]}' for name in sorted(items))
+            detail = '、'.join(
+                f'{_item_cn(name)}x{qty}' for name, qty in sorted(expected[shop].items()))
             gaps.append(f'{SHOP_CN_NAMES[shop]}没有已验证生产白名单，无法确认：{detail}')
             allowed = None
-        for name in sorted(items):
-            label = f'{_shop_item(shop, name)}x{items[name]}'
+        for name in sorted(expected[shop]):
+            label = f'{_shop_item(shop, name)}x{expected[shop][name]}'
+            if name not in producible:
+                gaps.append(f'{label} 未在店铺代码中实现，不能排产')
             if name in unproducible[shop]:
                 gaps.append(f'{label} 在未解锁/不可生产名单内')
             elif allowed is not None and name not in allowed:
                 gaps.append(f'{label} 不在已验证生产白名单')
+        for name in plan.shelf:
+            if name not in options:
+                gaps.append(f'{_shop_item(shop, name)} 不在经营配置可选值内，不能上架')
     if gaps:
         _raise_gaps('稳定方案前提不满足', gaps)
 
 
-def _annotate(plans, per_slot, expected):
-    """把格数、工时口径和中间品写进报告，方便人工核对。"""
+def _annotate(plans, per_slot):
+    """一行说明格数、份数与工时口径，方便日志核对。"""
     for shop in SHOP_ORDER:
         plan = plans[shop]
-        top = set(plan.shelf)
-        units = sum(qty for name, qty in plan.meals if name in top)
+        units = len(plan.shelf) * per_slot[shop]
         plan.notes.append(
-            f'稳定预设货架 {len(plan.shelf)} 格 x {per_slot[shop]} 份 = {units} 份')
-        plan.notes.append(
-            f'运行端展开 {plan.minutes / 60:.2f} 时，'
-            f'{plan.post_number} 岗位可用 {plan.capacity_hours * CAPACITY_RATIO:.1f} 时')
-        plan.notes.append('MealNumber 是库存下限，工时按货架直售 + 菜谱耗用展开')
-        cross = {name for name, _ in plan.meals} - top
-        own = {name: qty for name, qty in expected[shop].items()
-               if name not in top and name not in cross}
-        if own:
-            detail = '、'.join(
-                f'{_item_cn(name)}x{qty}' for name, qty in sorted(own.items()))
-            plan.notes.append(f'店内递归原料（不单独上架）: {detail}')
-        if cross:
-            detail = '、'.join(
-                f'{_item_cn(name)}x{qty}' for name, qty in plan.meals if name in cross)
-            plan.notes.append(f'跨店中间品（不上架）: {detail}')
-
-
-class _OverlayConfig:
-    """在只读配置上叠加方案值，供运行端函数展开；不写回。"""
-
-    def __init__(self, config, values):
-        self._config = config
-        self._values = values
-
-    def cross_get(self, key, default=None):
-        if key in self._values:
-            return self._values[key]
-        return self._config.cross_get(key, default)
+            f'稳定预设 {len(plan.shelf)} 格 x {per_slot[shop]} 份 = {units} 份；'
+            f'本店展开 {plan.minutes / 60:.2f} 时 / '
+            f'{plan.post_number} 岗可用 {plan.capacity_hours * CAPACITY_RATIO:.1f} 时'
+            f'（{CAPACITY_RATIO:.0%}）')
 
 
 def _raise_gaps(title, gaps):

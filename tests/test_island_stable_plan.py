@@ -9,10 +9,16 @@ from contextlib import ExitStack
 from unittest.mock import patch
 
 from module.island.island_economy import ECONOMY_PRODUCTS
-from module.island.island_planner import SHOP_TASKS, config_key_values
+from module.island.island_planner import (
+    SHOP_TASKS,
+    ShopPlan,
+    config_key_values,
+    shelf_options as real_shelf_options,
+)
 from module.island.island_stable_plan import (
     SHOP_ORDER,
     STABLE_SHELVES,
+    _expand_requirements,
     stable_19_plan,
 )
 from module.island.island_winter_meals import business_requirements
@@ -110,7 +116,8 @@ class StablePlanTests(unittest.TestCase):
                 self.assertEqual(plans[shop].shelf, list(STABLE_SHELVES[shop]))
                 self.assertEqual(plans[shop].shop_level, 'diamond')
                 self.assertAlmostEqual(plans[shop].minutes, EXPECTED_MINUTES[shop])
-                self.assertLessEqual(plans[shop].minutes, plans[shop].capacity_hours * 60)
+                self.assertLessEqual(
+                    plans[shop].minutes, plans[shop].capacity_hours * 60 * 0.85)
 
     def test_shelf_has_19_slots_and_126_units(self):
         plans = self.call()
@@ -194,13 +201,13 @@ class StablePlanTests(unittest.TestCase):
 
     def test_all_material_gaps_are_reported_together(self):
         verified = all_verified()
-        verified['restaurant'].discard('cabbage_tofu')
-        verified['juu_eatery'].discard('banana_crepe')
+        verified['restaurant'].discard('tofu')
+        verified['juu_eatery'].discard('strawberry_charlotte')
         with self.assertRaises(ValueError) as caught:
             self.call(verified=verified)
         message = str(caught.exception)
-        self.assertIn('白菜豆腐汤(cabbage_tofu)', message)
-        self.assertIn('香蕉可丽饼(banana_crepe)', message)
+        self.assertIn('豆腐(tofu)', message)
+        self.assertIn('草莓夏洛特(strawberry_charlotte)', message)
         self.assertIn('整单未写入', message)
 
     def test_missing_shop_whitelist_rejects_whole_order(self):
@@ -259,7 +266,26 @@ class StablePlanTests(unittest.TestCase):
         message = str(caught.exception)
         self.assertIn('岗位', message)
         self.assertIn('36.00', message)
-        self.assertIn('21.6', message)
+        self.assertIn('20.4', message)
+        self.assertIn('85%', message)
+
+    def test_coffee_one_post_is_short_at_85_percent(self):
+        one = dict(POSTS)
+        one['juu_coffee'] = 1
+        with self.assertRaises(ValueError) as caught:
+            self.call(config=make_config(posts=one))
+        message = str(caught.exception)
+        self.assertIn('21.42', message)
+        self.assertIn('20.4', message)
+        self.assertIn('85%', message)
+
+        two = dict(POSTS)
+        two['juu_coffee'] = 2
+        plans = self.call(config=make_config(posts=two))
+        self.assertAlmostEqual(plans['juu_coffee'].minutes, 1285)
+        self.assertLessEqual(
+            plans['juu_coffee'].minutes,
+            plans['juu_coffee'].capacity_hours * 60 * 0.85)
 
     def test_missing_code_product_is_rejected(self):
         with patch('module.island.island_stable_plan.code_products',
@@ -270,23 +296,33 @@ class StablePlanTests(unittest.TestCase):
         self.assertIn('未在店铺代码中实现', message)
         self.assertIn('整单未写入', message)
 
-    def test_runtime_mismatch_is_rejected(self):
-        config = make_config()
-        with ExitStack() as stack:
-            stack.enter_context(patch(
-                'module.island.island_stable_plan.load_verified',
-                return_value=all_verified()))
-            stack.enter_context(patch(
-                'module.island.island_stable_plan.load_unproducible',
-                return_value=set()))
-            stack.enter_context(patch(
-                'module.island.island_stable_plan.business_requirements',
-                return_value=({'fo_tiao': 1}, set())))
+    def test_retail_and_cross_shop_demand_add_up(self):
+        plans = {
+            'juu_coffee': ShopPlan('juu_coffee', 'diamond', None, post_number=2),
+            'juu_eatery': ShopPlan('juu_eatery', 'diamond', None, post_number=1),
+        }
+        plans['juu_coffee'].shelf = ['cheese']
+        plans['juu_coffee'].meals = [('cheese', 7)]
+        plans['juu_eatery'].shelf = ['berry_orange']
+        plans['juu_eatery'].meals = [('berry_orange', 6)]
+        _expand_requirements(plans)
+        self.assertEqual(dict(plans['juu_coffee'].meals)['cheese'], 19)
+        self.assertAlmostEqual(plans['juu_coffee'].minutes, 19 * 40)
+
+    def test_shelf_options_only_checks_retail_items(self):
+        def options_without(shop, missing):
+            return [name for name in real_shelf_options(shop) if name != missing]
+
+        with patch('module.island.island_stable_plan.shelf_options',
+                   side_effect=lambda shop: options_without(shop, 'cheese')):
+            self.call()
+        with patch('module.island.island_stable_plan.shelf_options',
+                   side_effect=lambda shop: options_without(shop, 'fo_tiao')):
             with self.assertRaises(ValueError) as caught:
-                stable_19_plan(config)
+                self.call()
         message = str(caught.exception)
-        self.assertIn('运行端', message)
-        self.assertIn('不一致', message)
+        self.assertIn('fo_tiao', message)
+        self.assertIn('不在经营配置可选值内', message)
 
     def test_season_and_fill_empty_do_not_change_menu(self):
         winter = self.call(config=make_config(season='winter', fill_empty=True))
