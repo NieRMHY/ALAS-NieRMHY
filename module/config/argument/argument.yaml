@@ -2559,6 +2559,12 @@ IslandBusiness:
     type: select
     value: diamond
     option: [ bronze, silver, gold, diamond ]
+  # Add by MHY, 移植上游 #1511：空货架补位，默认关闭。
+  # 只使用本轮库存校验读数，格数按 ShopLevel，不用方案生成器的 PlanShelfSlots。
+  FillEmptySlots:
+    type: checkbox
+    value: false
+    option: [ true, false ]
 
 # ---------- Island Business Shops ----------
 _IslandBusinessChar: &IslandBusinessChar

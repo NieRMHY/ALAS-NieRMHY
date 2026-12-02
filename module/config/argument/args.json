@@ -17188,6 +17188,14 @@
           "gold",
           "diamond"
         ]
+      },
+      "FillEmptySlots": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
       }
     },
     "IslandBusinessShop1": {

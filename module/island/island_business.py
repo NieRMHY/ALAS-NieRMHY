@@ -16,6 +16,8 @@ from module.base.utils import crop, get_color, color_similar
 from module.island.island_season import SEASONAL_ITEMS
 # Add by MHY, 岛屿经营：上架前库存校验（独立模块，只做缺货替换）
 from module.island.island_business_stock import BusinessStockCheckMixin
+# Add by MHY, 空货架补位：保护边界/格数复用独立纯逻辑模块
+from module.island.island_business_fill import protected_items, shelf_slots
 from datetime import timedelta
 
 from module.config.time_source import now as current_time
@@ -240,6 +242,9 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
                 {'name': 'cheese', 'button': TEMPLATE_BUSINESS_PRODUCT_COFFEE_CHEESE},
             ],
         }
+
+        # Add by MHY, 空货架补位只使用本轮库存校验读数，不落盘、不跨任务复用
+        self.shop_stock_counts = {}
 
         self.boost_product_templates = {
             '有鱼餐馆': [
@@ -2159,39 +2164,167 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
         """在商店经营界面逐个选择配置的餐品。
 
         Returns:
-            int | None: 选中的餐品数量；没有配置餐品时返回 None（不判断能否经营）。
-                返回 0 表示库存里没有可出售的餐品（如新季节刚开始，界面显示
-                「You have no food items to sell.」），此时「开始经营」按钮不可用。
+            int | None: 选中的餐品数量。没有配置餐品时：FillEmptySlots 关闭返回
+                None（不判断能否经营，沿用旧行为）；开启则按补位结果返回数量，
+                补不到返回整数 0。返回 0 表示库存里没有可出售的餐品（如新季节刚
+                开始，界面显示「You have no food items to sell.」），此时「开始
+                经营」按钮不可用。
         """
-        # 优先使用配置的产品列表，否则使用全部
-        products = self.active_products.get(shop_name, self.shop_products.get(shop_name, []))
-        if not products:
+        # Modify by MHY, 只有分批经营执行本轮仓库校验；传统模式保留原选菜行为。
+        use_fill = (getattr(self.config, 'IslandBusiness_FillEmptySlots', False)
+                    and getattr(self, 'batch_enabled', True))
+        fallback = [] if use_fill else self.shop_products.get(shop_name, [])
+        products = self.active_products.get(shop_name, fallback)
+        if not products and not use_fill:
             return None
         # 等待界面稳定
         self.device.sleep(1.0)
 
         selected = 0
+        clicked_areas = []
         # 逐个选择配置的餐品
         for p in products:
-            b = p.get('button')
-            if not b or not b.file:
-                continue
-            self.device.screenshot()
-            area_img = crop(self.device.image, self.BUSINESS_PRODUCT_AREA)
-            sim, btn = b.match_result(area_img)
-            if sim >= 0.7:
-                # 偏移回全屏坐标
-                old_area = btn.area
-                new_area = (old_area[0] + self.BUSINESS_PRODUCT_AREA[0],
-                            old_area[1] + self.BUSINESS_PRODUCT_AREA[1],
-                            old_area[2] + self.BUSINESS_PRODUCT_AREA[0],
-                            old_area[3] + self.BUSINESS_PRODUCT_AREA[1])
-                offset_btn = Button(area=new_area, color=(), button=new_area, file=b.file)
-                logger.info(f"[岛屿-经营] 选择餐品: {p['name']} (相似度: {sim:.2f})")
-                self.device.click(offset_btn)
-                self.device.sleep(0.5)
+            area = self._click_business_product(p, clicked_areas if use_fill else ())
+            if area:
                 selected += 1
+                clicked_areas.append(area)
+        if use_fill:
+            return self._fill_empty_shelves(shop_name, {p['name'] for p in products},
+                                            selected, clicked_areas)
         return selected
+
+    # Add by MHY, 空货架补位：格数/保护边界在 island_business_fill，主选仍走原逻辑
+    def _business_season(self):
+        """
+        当前经营季节：优先用初始化后维护的 current_season，缺失时读季节配置。
+
+        不猜 spring；仍无法确定时返回 None，补位会保守跳过。
+        """
+        season = getattr(self, 'current_season', None)
+        if not season:
+            season_config = getattr(self, 'season_config', None)
+            season = getattr(season_config, 'season', None)
+        if not season:
+            try:
+                season = self.config.cross_get('IslandPlan.IslandPlan.Season', default=None)
+            except Exception:
+                season = None
+        from module.island.island_season import SEASONS
+        return season if season in SEASONS else None
+
+    def _fill_protected_items(self, shop_name):
+        """
+        空货架补位不能自动上架的餐品名与保留边界是否可确认。
+
+        纯逻辑见 island_business_fill.protected_items；这里只取本店实际货架清单，
+        保证加成/库存/季节替换后的结果同样受保护。季节无法确认时直接跳过。
+        """
+        season = self._business_season()
+        if not season:
+            logger.warning(f"[岛屿-经营] {shop_name}: 未确认当前赛季，跳过空货架补位")
+            return set(), False
+        return protected_items(self.config, shop_name,
+                               self.active_products.get(shop_name, []),
+                               season)
+
+    def _fill_empty_shelves(self, shop_name, chosen, selected, clicked_areas):
+        """
+        配置餐品选完后，用同店有现货的其他餐品补满空货架（FillEmptySlots）。
+
+        只在已选数量少于店铺等级格数时补位；候选只来自本轮库存校验读到的现货，
+        没有读数或未知的一律不补。只排除“本身”是季节限定、未完成赛季任务、
+        预留 Meal 套餐或跨店中间料的候补，不因为成品用了这些材料就反向拦截；
+        与已点击位置重合的候选也跳过，避免重复点击已选餐品。
+
+        Args:
+            shop_name (str): 商店名。
+            chosen (set[str]): 已处理过的配置餐品名，不再重复点击。
+            selected (int): 已成功选择的餐品数量。
+            clicked_areas (list[tuple]): 本次已点击的屏幕区域，用于位置去重。
+
+        Returns:
+            int: 选中的餐品总数。
+        """
+        if not getattr(self.config, 'IslandBusiness_StockCheck', True):
+            logger.info(f"[岛屿-经营] {shop_name}: 库存校验未开启，跳过空货架补位")
+            return selected
+        shelves = shelf_slots(self.config)
+        if not shelves or selected >= shelves:
+            return selected
+        protected, ready = self._fill_protected_items(shop_name)
+        if not ready:
+            logger.warning(f"[岛屿-经营] {shop_name}: 无法确认赛季/套餐保留边界，跳过空货架补位")
+            return selected
+        candidates = self.stocked_candidates(shop_name, exclude=chosen | protected)
+        if not candidates:
+            logger.info(f"[岛屿-经营] {shop_name}: 没有可补位的现货餐品")
+            return selected
+        for p in candidates:
+            if selected >= shelves:
+                break
+            matched = self._match_business_product(p)
+            if not matched:
+                continue
+            sim, area = matched
+            if self._area_already_clicked(area, clicked_areas):
+                logger.info(f"[岛屿-经营] {shop_name}: 候选 {p['name']} 与已选位置重合，跳过")
+                continue
+            logger.info(f"[岛屿-经营] 尝试补位: {p['name']} ({selected + 1}/{shelves})")
+            self._click_matched_business_product(p, sim, area)
+            clicked_areas.append(area)
+            selected += 1
+        return selected
+
+    def _match_business_product(self, p):
+        """
+        在餐品列表区域匹配餐品图标。
+
+        Returns:
+            tuple[float, tuple] | None: (相似度, 全屏点击区域)；未匹配返回 None。
+        """
+        b = p.get('button')
+        if not b or not b.file:
+            return None
+        self.device.screenshot()
+        area_img = crop(self.device.image, self.BUSINESS_PRODUCT_AREA)
+        sim, btn = b.match_result(area_img)
+        if sim < 0.7:
+            return None
+        old_area = btn.area
+        new_area = (old_area[0] + self.BUSINESS_PRODUCT_AREA[0],
+                    old_area[1] + self.BUSINESS_PRODUCT_AREA[1],
+                    old_area[2] + self.BUSINESS_PRODUCT_AREA[0],
+                    old_area[3] + self.BUSINESS_PRODUCT_AREA[1])
+        return sim, new_area
+
+    def _click_matched_business_product(self, p, sim, area):
+        """点击已匹配的餐品位置；沿用原有的点击后缓冲。"""
+        offset_btn = Button(area=area, color=(), button=area, file=p['button'].file)
+        logger.info(f"[岛屿-经营] 选择餐品: {p['name']} (相似度: {sim:.2f})")
+        self.device.click(offset_btn)
+        self.device.sleep(0.5)
+
+    def _click_business_product(self, p, clicked_areas=()):
+        """匹配并点击餐品，返回点击区域；未匹配返回 None。"""
+        matched = self._match_business_product(p)
+        if not matched:
+            return None
+        sim, area = matched
+        if self._area_already_clicked(area, clicked_areas):
+            return None
+        self._click_matched_business_product(p, sim, area)
+        return area
+
+    @staticmethod
+    def _same_product_area(a, b, tolerance=8):
+        """两个模板匹配区域是否指向同一图标位置（容忍少量像素抖动）。"""
+        ax, ay = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+        bx, by = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        return abs(ax - bx) <= tolerance and abs(ay - by) <= tolerance
+
+    def _area_already_clicked(self, area, clicked_areas):
+        """该位置是否已经点过；避免候补因图标相近在同一位置重复点击。"""
+        return any(self._same_product_area(area, seen) for seen in clicked_areas)
 
     # 商店没有可出售的餐品时，多久后再试（等后厨做出餐品）
     NO_FOOD_RETRY_MINUTES = 60

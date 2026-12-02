@@ -50,6 +50,7 @@ module/island/                  # 运行时玩法逻辑（本包）
 ├── island_juu_coffee.py / island_juu_eatery.py / island_manufacture.py
 ├── island_business.py          # 商区经营（最大的单文件，含按钮状态机与批次逻辑）
 ├── island_business_stock.py    # 经营端库存校验 + 常驻餐品轮换（Add by MHY）
+├── island_business_fill.py     # 空货架补位：格数与赛季/套餐保留边界纯逻辑（Add by MHY）
 ├── island_daily_gather.py / island_daily_interact.py / island_daily_order.py
 ├── island_air_drop.py / island_pearl_sell.py / island_cargo_preparation.py
 ├── island_walk.py / island_plan.py
@@ -150,6 +151,10 @@ flowchart TD
 
 营业槽位与套餐原料先于季节额外批次排产；基础循环按原槽位顺序推进，后面的高库存目标不会提前锁住前面套餐的原料。季节批次之后才处理冬季有限任务与闲时生产。经营库存校验使用严格 OCR：未匹配或识别失败保持未知，确认为 0 才按缺货找替补；缺货且没有替补时明确记录，不再输出“库存充足”。完全选不到已配置餐品时，传统与分批经营都会立即预约该店补货，再继续检查其他店；未配置餐品仍沿用原来的经营行为。
 
+分批经营可开启 `IslandBusiness.FillEmptySlots`（默认关闭），并开启 `StockCheck`。主选和加成替换结束后，脚本按利润/分钟，从本轮仓库读到的其他现货中尝试补空格。格数取经营任务的 `ShopLevel`（铜/银 2、金 3、钻 4），不取方案生成器的 `PlanShelfSlots` 或规划器的 `*Grade`。脚本记录点击，不读取成交数量，也不增加已占格的份数。传统经营保持原有选菜方式。
+
+补位会留下季节限定品、未完成任务所需的餐品，以及本次货架或后厨 `Meal1~8` 的套餐和中间料（包括跨店芝士）。已经制成的另一道菜不会仅因共用原料而被排除。没有新鲜读数时不复用旧库存；配置或配方不完整时只跳过补位。分批经营显式开启补位、菜单为空且没有可选现货时，进入原有的无餐品补货流程。经营和后厨使用相同的芝士仓库模板，画面没有匹配或数字不清时仍按未知处理。
+
 ### 子玩法速览
 
 | 子模块 | 玩法 | 入口类 | 特殊机制 |
@@ -199,7 +204,7 @@ flowchart TD
 2. **季节任务与额外目标**：`ScanSeasonTasks` 开启时进入 `page_island_season`（岛屿主页右上 `ISLAND_GOTO_ISLAND_SEASON`）底部第 3 个「任务」标签，先 `ISLAND_SEASON_TASK_RECEIVE_ALL` 一键领取已完成任务的奖励（否则已完成任务会被当成目标），再按 `TEMPLATE_ISLAND_SEASON_REWARD` 定位任务卡、OCR 任务名（EN 用 cnocr 并按任务表还原空格，编辑距离纠正到当前季节任务），遇到 `TEMPLATE_ISLAND_SEASON_TASK_OBTAINED` 或滚到底停止（最多翻 20 页），把以物品为目标的未完成任务汇总写入 `SeasonTaskTargets`（预览模式也写）。纯白导航条仅在同时识别到「全部领取」按钮时视为任务页，避免加载遮罩误判；第一页就识别不到任务卡片（页面未就绪等）时不更新目标、沿用上次保存的值；翻页后内容不变即停止；编辑距离超过 max(3, 任务名长度/2) 的 OCR 结果不予识别（避免把读错的「F」纠正成某个任务）。`ExtraTargets` 为手动追加目标（YAML，值为数量或 `{count, period}`）。两者合并为需求：期限默认本季剩余天数，按 ALAS 方式换算成每日速率并作为约束；当前科技无法生产的物品记录警告后忽略。同名物品（两个 Corn）优先取可生产的。ALAS 的「卡住的季节订单」由其订单任务记录，AzurPilot 不处理季节订单，改由 `ExtraTargets` 手动表达。
    **货运缺口**：`ScanCargoOrders` 开启时进入货运页（`page_island_phone` → `island_transport_enter`），`cargo.py` 按 ALAS 的方式识别三个主栏位的货物格：物品用 `assets/island/transport/` 的物品图标模板（与语言无关，移植自 ALAS），「库存/需求」用 cnocr（EN 文字下移 6 像素，阈值 125/110），顶部蓝条判定国际服逐件提交的「COMPLETED」格。只有已提交过货物的委托计入（更换不退还已提交货物，只能补齐）。同一物品多个委托需求相加、库存只算一次，得到两份数据：**需求总量**写入 `CargoTargets` 作为库存目标（任务端「仓库+在制品 < 目标」自己会扣掉已有库存，拿缺口当目标会把库存扣两次、永远补不满）；**缺口（需求 − 库存）**只喂 LP，按 `CargoTargetDays`（默认 1 天）换算速率 —— 大单多数已由库存满足，用绝对量喂 LP 会让它按整单需求规划产能。尚未提交的委托由货物筹备任务更换，不计入。进入货运页后连续两次截图读到相同且完整的结果才采用（最多 5 秒，已提交标记与数字可能晚于页面模板显示）；已提交过货物的委托中有格子识别失败或有图标无数字，或 5 秒内读数不稳定时，本次不改写 `CargoTargets`，沿用上次保存的目标（此时 LP 也用保存的需求量，属于可接受的过度规划）。鱼肉缺口由渔场任务养鱼后自动兑换（`island_fish_meat.py`），规划器写入鱼肉目标。
 3. **求解**：`ProductionPlanCalculator` 以「每日净增物品的季节 PT」为目标，约束包括物品平衡、各生产分组工时（解锁岗位数 × 24 小时 × 效率）、餐厅货架（等级决定货架数 2/2/3/4、容量 5/6 + 服务员加成）、每日岛币净收入 ≥ `DailyProfitLowerLimit`。SciPy 自带 `scipy.optimize.milp`，不需要 ALAS 的兼容层。`priorities.py` 在 ALAS 的单次求解后再求一次：保持季节 PT 不低于最优值、最大化岛币（优先级：目标 → PT → 岛币）。PT 优先时多余岛币会用来买种子饲料换 PT，岛币通常停在下限，下限决定留多少岛币。效率加成来自岛屿角色收集奖励，配置以整数百分比保存（0/4/12，由 `efficiency_rate` 换算）：WebUI 用「.」分隔翻译键，ALAS 的 0.04/0.12 小数选项在 AzurPilot 中无法选择。求解前 `restrict_calculator` 排除 AzurPilot 后厨选项里没有的配方、商区选项里没有的出售菜品、农田配置里没有的作物，以及 `UnlockedFish` 未勾选的鱼种（渔场产品的解锁条件不在岛屿科技里，只能由用户勾选）。规划季节由 `IslandProductionPlanner.Season` 决定：`auto` 按服务器时间取当前季节，`season_N` 指定第 N 季（指定非当前季时期限取整季天数）；季节活动 `DIC_ISLAND_SEASON[<季>]['activity']` 决定季节配方（type 5004）与采集品（type 5003）是否可用。`Priority=coins` 时求解顺序改为目标 → 岛币 → PT；`AutoPositions` 打开时按科技解锁的全部岗位规划，并把岗位数回写各区域 `Positions`/`PostNumber`。所选季节的季节配方在 `data.py` 里缺生产槽位或餐厅菜单时（见已知限制），`run` 在扫描科技与目标、写配置之前直接跳过并输出中文警告，手填的赛季生产/上架方案保持不变。
-4. **餐厅营业与服务员**：分批经营开启时只有 `Batch1Shops`/`Batch2Shops` 中的店参与出售；`IslandBusinessShopN.Char1/2` 中对本店有加成的角色（肇和、柴郡、海伦娜、欧根亲王、奥古斯特、贝尔法斯特、长风）计入加成，其余角色及 None（工作啾代班）只占位。店铺等级由本任务的 `*Grade` 手动填写。
+4. **餐厅营业与服务员**：分批经营开启时只有 `Batch1Shops`/`Batch2Shops` 中的店参与出售；`IslandBusinessShopN.Char1/2` 中对本店有加成的角色（肇和、柴郡、海伦娜、欧根亲王、奥古斯特、贝尔法斯特、长风）计入加成，其余角色及 None（工作啾代班）只占位。规划器用本任务的 `*Grade` 计算餐厅货架；实际经营货架数以 `IslandBusiness.ShopLevel` 为准，空货架补位也按后者，不读规划器的 `*Grade`。
 5. **写回**（`settings_map.py`，`ApplySettings` 关闭时只在日志预览，标 `*` 的为会改变的项）：
    - 下列各处的数字都是**库存下限** = **目标剩余量 + 日缓冲**（`settings_map.target_floor` / `stock_targets`，对应 ALAS 的 `get_production_target_stock(hard_floor, reserve, daily_buffer)`，`reserve` 未移植、取 0）。目标剩余量是待完成需求（季节任务、货运需求量、额外目标）的**绝对数量**，不按期限摊薄 —— 生产任务都是「仓库+在制品 < 目标才开工」，写摊薄后的速率会让目标物品补到一两个就停、永远交不了货。日缓冲是计划日消耗（被其它配方消耗或作为菜品售出，已含 `DailyBufferSafetyMargin` 安全边际并向上取整），两者用途不同、相加不构成重复扣减。
    - 后厨 `Meal1~8/MealNumber1~8`：先列出售菜品（按日销量降序，目标 = 货架容量 + 库存下限；`capacity` 相当于 ALAS 的 `reserve`「摆满一层」的保留量，计划里查不到该菜品缓冲时退回日销量），再列原料/中间品（按日消耗降序，目标 = 库存下限）；超过 8 个时丢弃末尾并告警。
@@ -261,6 +266,7 @@ flowchart TD
 | `IslandPlan.PlanVerifiedOnly` / `PlanMineVerified` | checkbox | true / true | 只排已验证可生产的商品；刷新前从日志挖掘白名单 |
 | `IslandPlan.PlanExtraMeals` | checkbox | false | 额外餐品排产，默认关闭（见 §6.5 产能口径） |
 | `IslandBusiness.ShopLevel` | select | diamond | 店铺等级：bronze/silver/gold/diamond |
+| `IslandBusiness.FillEmptySlots` | checkbox | false | 空货架补位：仅用本轮库存校验的现货按利润补满，保护赛季/套餐/跨店原料；格数按 `ShopLevel`，需开启 `StockCheck` |
 
 角色选择不自动化：经营店员仍走 `IslandBusinessShopX.Char1/Char2`
 手动配置（角色不全也能用），经济库的 `SALES_BOOST_CHARACTERS`

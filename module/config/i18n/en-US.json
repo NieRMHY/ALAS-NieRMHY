@@ -6629,6 +6629,12 @@
       "silver": "silver",
       "gold": "gold",
       "diamond": "diamond"
+    },
+    "FillEmptySlots": {
+      "name": "Fill empty shelves with other dishes",
+      "help": "Batch operation only. Enable the pre-listing stock check. After selecting the configured dishes, fill remaining shelves up to the shop level using other dishes confirmed in stock this round, ranked by profit per minute. Seasonal items and items reserved for tasks or recipes are excluded. This does not increase the quantity on a shelf.",
+      "True": "Enabled",
+      "False": "Disabled"
     }
   },
   "IslandBusinessShop1": {

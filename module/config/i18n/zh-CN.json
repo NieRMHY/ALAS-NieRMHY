@@ -6629,6 +6629,12 @@
       "silver": "silver",
       "gold": "gold",
       "diamond": "diamond"
+    },
+    "FillEmptySlots": {
+      "name": "空余货架补上其他餐品",
+      "help": "仅对分批经营生效，需开启「上架前库存校验」。主选完成后，按利润/分钟优先选本轮读到库存的其他餐品，最多补到经营店铺等级的格数。跳过季节限定、任务所需及预留套餐原料；不增加单格份数。",
+      "True": "开启",
+      "False": "关闭"
     }
   },
   "IslandBusinessShop1": {

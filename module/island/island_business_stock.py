@@ -49,6 +49,77 @@ class BusinessStockCheckMixin:
         names = [p['name'] for p in self.shop_products.get(shop_name, [])]
         return EconomyDatabase().sort_by_profit(names)
 
+    def record_stock_counts(self, shop_name, counts):
+        """
+        记录本轮库存校验的读数，供同轮空货架补位使用。
+
+        只保存在实例上，不落盘、不跨任务复用；上一轮或旧快照不会成为候补依据。
+
+        Args:
+            shop_name: 商店中文名
+            counts: {商品英文名: 仓库库存}，-1 表示未知
+        """
+        store = getattr(self, 'shop_stock_counts', None)
+        if store is None:
+            store = {}
+            self.shop_stock_counts = store
+        store[shop_name] = dict(counts)
+
+    def clear_stock_counts(self, shop_name=None):
+        """
+        清空本轮库存读数缓存。
+
+        Add by MHY：每次库存检查开始先清空，StockCheck 关闭或检查失败时也不能把
+        上一轮/上一批次的读数留给空货架补位。
+
+        Args:
+            shop_name: 只清空该店；None 清空全部
+        """
+        if shop_name is None:
+            self.shop_stock_counts = {}
+            return
+        store = getattr(self, 'shop_stock_counts', None)
+        if store:
+            store.pop(shop_name, None)
+
+    def stocked_candidates(self, shop_name, exclude=()):
+        """
+        本店有现货的候选商品，按利润/分钟降序（沿用缺货替换的排序）。
+
+        只认本轮 record_stock_counts 写入的读数：没有读数、未知（负数/None）
+        或低于 STOCK_MIN 的商品都不作为候补，避免拿过期或没读到的库存猜。
+
+        Args:
+            shop_name: 商店中文名
+            exclude: 不再重复上架的商品名集合
+
+        Returns:
+            list[dict]: 商品条目（含 name/button），按利润从高到低
+        """
+        store = getattr(self, 'shop_stock_counts', None)
+        if not store:
+            return []
+        counts = store.get(shop_name)
+        if not counts:
+            return []
+        exclude = set(exclude)
+        candidates = []
+        for name in self.rank_shop_products(shop_name):
+            if name in exclude:
+                continue
+            try:
+                stock = int(counts.get(name, -1))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if stock < self.STOCK_MIN:
+                continue
+            product = self._find_product_by_name(shop_name, name)
+            if product is not None:
+                # 同名商品只占一个候补位，避免重复点击同一道菜
+                exclude.add(name)
+                candidates.append(product)
+        return candidates
+
     def replace_missing_products(self, shop_name, counts):
         """
         按库存数决定上架清单：没货的商品用有货的高利润候选替换。
@@ -142,15 +213,18 @@ class BusinessStockCheckMixin:
         Returns:
             int: 替换数量
         """
+        # Add by MHY, 每次检查开始清空本店读数；失败/关闭时不会留下旧缓存。
+        self.clear_stock_counts(shop_name)
         products = list(self.active_products.get(shop_name, []))
-        if not products:
+        # 菜单为空时，只有显式开启空货架补位才需要读仓库；否则保持原来的跳过行为。
+        if not products and not getattr(self.config, 'IslandBusiness_FillEmptySlots', False):
             return 0
         shop_type = self.SHOP_SEASON_MAP.get(shop_name, '')
         if not shop_type:
             logger.warning(f"[岛屿-库存校验] 未知商店 {shop_name}，跳过")
             return 0
 
-        logger.info(f"[岛屿-库存校验] {shop_name} 校验配置商品库存")
+        logger.info(f"[岛屿-库存校验] {shop_name} 校验商品库存")
         # 与生产端一致：只按「来源」筛选（种类=成品+来源的交集会是空列表，导致全读 0）
         self.goto_warehouse_within_postmanage(shop_type, None)
         self.device.sleep(0.5)
@@ -170,6 +244,14 @@ class BusinessStockCheckMixin:
             counts[name] = count if count is not None else -1
 
         logger.info(f"[岛屿-库存校验] {shop_name} 读取库存（-1 为未知）: {counts}")
+        if not products:
+            # 菜单为空：只需把本轮读数留给补位，不改动常驻餐品/货架配置。
+            if not any(value >= 0 for value in counts.values()):
+                logger.warning(f"[岛屿-库存校验] {shop_name} 未读到任何库存，跳过本次补位")
+                return 0
+            self.record_stock_counts(shop_name, counts)
+            logger.info(f"[岛屿-库存校验] {shop_name} 未配置餐品，仅记录库存供空货架补位")
+            return 0
         # Modify by MHY, 旧自动常驻菜的恢复依赖来源记录，与本次截图是否可读无关。
         try:
             self._rotate_away_cook(shop_type, counts)
@@ -188,6 +270,8 @@ class BusinessStockCheckMixin:
                 logger.warning("[岛屿-库存校验] 现场截图保存失败")
             return 0
 
+        # Add by MHY, 空货架补位只使用本轮读数；落实例不落盘，避免下一轮复用过期库存。
+        self.record_stock_counts(shop_name, counts)
         new_products, replacements = self.replace_missing_products(shop_name, counts)
         for missing, candidate, stock in replacements:
             logger.info(f"[岛屿-库存校验] {shop_name} {missing} 无库存，"
@@ -276,6 +360,8 @@ class BusinessStockCheckMixin:
         Args:
             batch_shops: 批次商店列表（每项含 'name'）
         """
+        # Add by MHY, 每批检查开始清空本轮读数；关闭 StockCheck 时也不复用旧缓存。
+        self.clear_stock_counts()
         if not getattr(self.config, 'IslandBusiness_StockCheck', True):
             return
         for shop in batch_shops:
@@ -284,6 +370,7 @@ class BusinessStockCheckMixin:
             try:
                 self.check_configured_products_stock(shop['name'])
             except Exception:
+                self.clear_stock_counts(shop['name'])
                 logger.exception(f"[岛屿-库存校验] {shop['name']} 校验异常，本店按原配置上架")
             # 仓库校验会离开经营页，重新导航回经营页签
             self.goto_postmanage()

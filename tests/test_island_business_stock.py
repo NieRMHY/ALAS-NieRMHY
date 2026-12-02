@@ -4,6 +4,7 @@
 对应缺口：配置商品仓库没货时，上架会静默失败（格子空着）。
 """
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from module.island.island_business_stock import BusinessStockCheckMixin
@@ -166,6 +167,7 @@ class TestStockCheckReadings(unittest.TestCase):
         host = FakeBusiness([make_item('tofu_combo'), make_item('hearty_meal')],
                             [make_item('tofu_combo')])
         host.device = Mock()
+        host.config = SimpleNamespace(IslandBusiness_FillEmptySlots=False)
         host.goto_warehouse_within_postmanage = Mock()
         host._stock_check_template = Mock(side_effect=lambda shop, name: name)
         host._rotate_away_cook = Mock()
@@ -201,6 +203,59 @@ class TestStockCheckReadings(unittest.TestCase):
         result, _ = self.check(host, [0, 6])
         self.assertEqual(result, 1)
         self.assertEqual(host.active_products['有鱼餐馆'][0]['name'], 'hearty_meal')
+
+    def test_readings_are_recorded_for_same_run_fill(self):
+        """空货架补位只使用本轮库存校验读数，校验完必须留一份给同轮经营。"""
+        host = self.make_host()
+        self.check(host, [3, 0])
+        self.assertEqual(host.shop_stock_counts['有鱼餐馆'],
+                         {'tofu_combo': 3, 'hearty_meal': 0})
+
+    def test_check_start_clears_previous_readings(self):
+        host = self.make_host()
+        host.shop_stock_counts = {'有鱼餐馆': {'old': 1}}
+        self.check(host, [3, 0])
+        self.assertNotIn('old', host.shop_stock_counts['有鱼餐馆'])
+
+    def test_unreadable_page_does_not_cache(self):
+        host = self.make_host()
+        self.check(host, [None, None])
+        self.assertEqual(getattr(host, 'shop_stock_counts', {}), {})
+
+    def test_empty_menu_fill_reads_stock(self):
+        # 菜单为空时也要读本店全部商品，否则补位永远没有候选
+        host = self.make_host()
+        host.config = SimpleNamespace(IslandBusiness_FillEmptySlots=True)
+        host.active_products['有鱼餐馆'] = []
+        result, _ = self.check(host, [3, 0])
+        self.assertEqual(result, 0)
+        self.assertEqual(host.shop_stock_counts['有鱼餐馆'],
+                         {'tofu_combo': 3, 'hearty_meal': 0})
+
+    def test_empty_menu_without_fill_skips_warehouse(self):
+        host = self.make_host()
+        host.active_products['有鱼餐馆'] = []
+        host.check_configured_products_stock('有鱼餐馆')
+        host.goto_warehouse_within_postmanage.assert_not_called()
+
+    def test_stock_check_disabled_clears_cache(self):
+        host = self.make_host()
+        host.config = SimpleNamespace(IslandBusiness_StockCheck=False)
+        host.shop_stock_counts = {'有鱼餐馆': {'tofu_combo': 5}}
+        host._check_products_stock_for_batch([{'name': '有鱼餐馆'}])
+        self.assertEqual(host.shop_stock_counts, {})
+
+    def test_check_failure_clears_cache(self):
+        host = self.make_host()
+        host.config = SimpleNamespace(IslandBusiness_StockCheck=True)
+        host.shop_stock_counts = {'有鱼餐馆': {'tofu_combo': 5}}
+        host.check_configured_products_stock = Mock(side_effect=RuntimeError('boom'))
+        host.goto_postmanage = Mock()
+        host._switch_to_business_tab = Mock()
+        host._handle_food_review = Mock()
+        with patch('module.island.island_business_stock.logger'):
+            host._check_products_stock_for_batch([{'name': '有鱼餐馆'}])
+        self.assertEqual(host.shop_stock_counts, {})
 
     def test_unreadable_page_still_checks_stale_auto_configuration(self):
         host = self.make_host()

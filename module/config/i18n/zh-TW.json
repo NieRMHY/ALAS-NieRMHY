@@ -6629,6 +6629,12 @@
       "silver": "silver",
       "gold": "gold",
       "diamond": "diamond"
+    },
+    "FillEmptySlots": {
+      "name": "空餘貨架補上其他餐品",
+      "help": "僅適用於分批經營，需開啟「上架前庫存檢查」。主選完成後，依每分鐘利潤選擇本輪讀到有庫存的其他餐點，最多補到商店等級的貨架數。略過季節限定品、任務所需餐點及預留的套餐材料；不會增加單格份數。",
+      "True": "啟用",
+      "False": "禁用"
     }
   },
   "IslandBusinessShop1": {

@@ -1256,6 +1256,7 @@ class GeneratedConfig:
     IslandBusiness_SeasonalThreshold = 7
     IslandBusiness_StockCheck = True  # True, False
     IslandBusiness_ShopLevel = 'diamond'  # bronze, silver, gold, diamond
+    IslandBusiness_FillEmptySlots = False  # True, False
 
     # 配置组 `IslandBusinessShop1`
     IslandBusinessShop1_Char1 = 'None'  # None, WorkerJuu, Cheshire, YingSwei, Saratoga, Akashi, NewJersey, Tashkent, LeMalin, Shimakaze, Amagi_chan, Unicorn, ChaoHo, ChenHai, WilliamDPorter, Helena, Friedrich, Atago, Yixian, August, Eugen, Hood, Javelin, Laffey, Explorer, Navigator, OceanCrosser, FeiYun, Takao, Anchorage, Belfast, ChangFeng, Mogador, RoyalFortune, DaVinci, Taihou, Nagato, Agir, HwahJah, Argus, Ognevoy
