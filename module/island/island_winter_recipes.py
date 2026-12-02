@@ -1,5 +1,6 @@
 # Add by MHY, 冬季限定餐品从游戏表推导店铺、生产时间和材料。
-# 价格与利润缺少来源，仅供冬季营业储备计算局部合并，保留全局经济表。
+# 成本按补测材料费单独维护，售价取物品表 order_price；合并进全局经济表由
+# island_economy 在基础表定义后延迟导入完成，避免材料/时间在两处各抄一份。
 import re
 
 from module.island.island_season import SEASONAL_ITEMS
@@ -12,6 +13,16 @@ from module.island_planner.data import (
 
 # 每分钟工作量：DAILY_WORKLOAD 是一个岗位一天(24h)的工作量，不要另抄 600。
 WORKLOAD_PER_MINUTE = settings_map.DAILY_WORKLOAD // (24 * 60)
+
+# 冬季菜品的材料费（2026-12 补测）：冬菇/马蹄来自每日采集，青枣/砂糖橘来自果园，
+# 产出受季节、采集槽与种植计划限制。这里记的是投入折算成本，不是可无限补货的价格。
+WINTER_MEAL_COSTS = {
+    'shiitake_chicken_soup': 5.0,
+    'green_jujube_porridge': 64.44,
+    'water_chestnut_cake': 0.0,
+    'sugar_tangerine_daifuku': 180.0,
+}
+WINTER_SEASONAL = '冬季特产'
 
 # 经济库另有命名的原料（物品 ID -> 经济库材料名）。其余原料先查现有映射表，
 # 查不到再按游戏物品英文名规范化。每一条都被
@@ -129,12 +140,37 @@ def economy_extension():
             for name, info in WINTER_MEAL_RECIPES.items()}
 
 
+def winter_economy_entries():
+    """
+    冬季菜品的完整经济表条目（新字典）。
+
+    材料/时间只来自本模块的游戏表推导；成本来自 WINTER_MEAL_COSTS，售价取
+    物品表 order_price，利润按 price - cost 保留两位小数。经济表的体力成本
+    统一为 time_min / 5，冬季菜沿用同一口径。
+    """
+    entries = economy_extension()
+    for name, info in entries.items():
+        item = DIC_ISLAND_ITEM[settings_map.DISH_ITEM_IDS[name]]
+        cost = WINTER_MEAL_COSTS[name]
+        price = float(item['order_price'])
+        info.update(
+            cn_name=item['name']['cn'],
+            cost=cost,
+            price=price,
+            profit=round(price - cost, 2),
+            stamina=int(round(info['time_min'] / 5)),
+            seasonal=WINTER_SEASONAL,
+        )
+    return entries
+
+
 def with_winter_meals(products):
     """
     补上冬季菜品的新经济表（浅拷贝，不改入参、不覆盖已有条目）。
 
-    只用于按 shop/time_min/materials 计算的路径；缺价格字段的条目不能交给
-    validate_economy() 或按利润排序的代码。
+    经济表已含冬季菜时保留原条目（含价格/利润）；仅当传入旧表缺条目时补
+    shop/time_min/materials。缺价格字段的条目仍不能交给 validate_economy()
+    或按利润排序的代码。
     """
     merged = dict(products)
     for name, info in economy_extension().items():
@@ -144,7 +180,10 @@ def with_winter_meals(products):
 
 def required_base_materials():
     """
-    并入经济表前还缺的基础材料名：材料既不是商品也不在 BASE_MATERIALS 里。
+    并入经济表后仍缺的基础材料名：材料既不是商品也不在 BASE_MATERIALS 里。
+
+    冬季原料已登记为 BASE_MATERIALS，正常情况下返回空集；保留此函数供
+    经济表扩展时自检，避免把未知采集物静默当成基础材料。
 
     延迟导入经济库，避免与 island_economy 互相 import。
     """

@@ -1,7 +1,7 @@
 """冬季餐品配方推导（island_winter_recipes）的真实数据对照。
 
 四道冬季菜的 shop/time_min/materials 必须由游戏原表推出，不能手抄；同时用经济表里
-46 道能对上菜单的菜品反证「时间 = workload / 600」「材料名映射」两套规则本身没错。
+50 道能对上菜单的菜品反证「时间 = workload / 600」「材料名映射」两套规则本身没错。
 """
 import unittest
 from unittest.mock import patch
@@ -13,6 +13,7 @@ from module.island.island_planner import SHOP_TASKS
 from module.island.island_season import SEASONAL_ITEMS
 from module.island_planner import settings_map
 from module.island_planner.data import (
+    DIC_ISLAND_ITEM,
     DIC_ISLAND_RECIPE,
     DIC_ISLAND_RESTAURANT_MENU_TO_RECIPE,
 )
@@ -87,7 +88,7 @@ class WinterRecipeDataTests(unittest.TestCase):
                          settings_map.DAILY_WORKLOAD // (24 * 60))
 
     def test_derived_time_matches_economy_table(self):
-        """已进经济表的菜品：workload / 每分钟工作量 = time_min（46 道全部相等）。"""
+        """已进经济表的菜品：workload / 每分钟工作量 = time_min（50 道全部相等）。"""
         dishes = menu_dishes()
         self.assertGreaterEqual(len(dishes), 40, '菜单与经济表对不上的菜品过多，规则验证失效')
         for name, recipe_id in dishes:
@@ -122,15 +123,14 @@ class WinterRecipeDataTests(unittest.TestCase):
                 self.assertIn(name, SEASONAL_ITEMS['winter'][info['shop']])
 
     def test_materials_are_resolvable_after_base_materials_extended(self):
-        """材料要么是商品，要么在 BASE_MATERIALS，要么由 required_base_materials() 补上。"""
-        required = winter_recipes.required_base_materials()
-        self.assertEqual(required,
-                         {'winter_shiitake', 'water_chestnut', 'green_jujube', 'sugar_tangerine'})
-        self.assertEqual(required & set(ECONOMY_PRODUCTS), set())
-        resolvable = set(ECONOMY_PRODUCTS) | set(BASE_MATERIALS) | set(required)
+        """冬季原料登记为基础投入品，但不进入商品表，也不假装有无限库存。"""
+        gathered = {'winter_shiitake', 'water_chestnut', 'green_jujube', 'sugar_tangerine'}
+        self.assertTrue(gathered <= set(BASE_MATERIALS))
+        self.assertEqual(gathered & set(ECONOMY_PRODUCTS), set())
+        self.assertEqual(winter_recipes.required_base_materials(), frozenset())
         for info in winter_recipes.WINTER_MEAL_RECIPES.values():
             for material in info['materials']:
-                self.assertIn(material, resolvable)
+                self.assertIn(material, set(ECONOMY_PRODUCTS) | set(BASE_MATERIALS))
 
 
 class WinterRecipeMergeTests(unittest.TestCase):
@@ -154,16 +154,39 @@ class WinterRecipeMergeTests(unittest.TestCase):
         kept = winter_recipes.with_winter_meals({'shiitake_chicken_soup': sentinel})
         self.assertIs(kept['shiitake_chicken_soup'], sentinel)
 
-    def test_economy_values_stay_consistent_if_dish_is_added_later(self):
-        """经济表将来补齐这四道菜时，本表不能和经济表打架。"""
+    def test_economy_values_stay_consistent_with_derived_recipe(self):
+        """经济表已并入四道冬季菜：材料/时间必须仍是本表的推导结果。"""
         for name, info in winter_recipes.WINTER_MEAL_RECIPES.items():
-            known = ECONOMY_PRODUCTS.get(name)
-            if known is None:
-                continue
             with self.subTest(dish=name):
+                known = ECONOMY_PRODUCTS[name]
                 self.assertEqual(known['shop'], info['shop'])
                 self.assertEqual(known['materials'], info['materials'])
                 self.assertAlmostEqual(known['time_min'], info['time_min'])
+
+    def test_full_economy_entries_use_game_price_and_measured_cost(self):
+        """补入经济表的售价取游戏物品表 order_price，成本/利润按补测值落两位小数。"""
+        expected = {
+            'shiitake_chicken_soup': ('冬菇炖鸡', 5.0, 800.0, 795.0),
+            'green_jujube_porridge': ('青枣粥', 64.44, 120.0, 55.56),
+            'water_chestnut_cake': ('马蹄糕', 0.0, 600.0, 600.0),
+            'sugar_tangerine_daifuku': ('砂糖橘大福', 180.0, 320.0, 140.0),
+        }
+        entries = winter_recipes.winter_economy_entries()
+        self.assertEqual(set(entries), set(winter_recipes.WINTER_MEAL_RECIPES))
+        for name, (cn_name, cost, price, profit) in expected.items():
+            with self.subTest(dish=name):
+                item_id = settings_map.DISH_ITEM_IDS[name]
+                self.assertEqual(entries[name]['cn_name'], cn_name)
+                self.assertEqual(entries[name]['cost'], cost)
+                self.assertEqual(entries[name]['price'], price)
+                self.assertEqual(entries[name]['price'],
+                                 float(DIC_ISLAND_ITEM[item_id]['order_price']))
+                self.assertEqual(entries[name]['profit'], profit)
+                self.assertEqual(entries[name]['seasonal'], winter_recipes.WINTER_SEASONAL)
+                self.assertEqual(entries[name]['stamina'],
+                                 int(round(entries[name]['time_min'] / 5)))
+                self.assertEqual({k: entries[name][k] for k in ('shop', 'time_min', 'materials')},
+                                 winter_recipes.WINTER_MEAL_RECIPES[name])
 
 
 class WinterRecipeBusinessRequirementTests(unittest.TestCase):

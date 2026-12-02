@@ -3,13 +3,15 @@
 
 提供五家餐饮店铺全部商品的经济数据查询：
 材料配方、制作时间、体力成本、材料费用、售价、结算利润、利润/分钟。
-数据来源：biligame 碧蓝航线 wiki「岛屿计划」页（2026-09 人工整理，59 个餐饮商品）。
-仓库内没有抓取脚本，数值为手工维护；dev_tools/island_economy_table.py 只把本表
-单向导出成 Markdown，不会回写本文件。
+数据来源：biligame 碧蓝航线 wiki「岛屿计划」页（2026-09 人工整理，59 个常驻/季节
+餐饮商品；2026-12 补入 4 道冬季菜的成本与售价，材料/时间仍由 island_winter_recipes
+从游戏配方表推导）。仓库内没有抓取脚本，数值为手工维护；dev_tools/island_economy_table.py
+只把本表单向导出成 Markdown，不会回写本文件。
 
 设计约束（Add by MHY, 岛屿经济闭环）：
 - 纯数据模块，不依赖游戏 UI 与设备，可独立单测；
-- 数值更新只改 ECONOMY_PRODUCTS，改完必须过 validate_economy() 自检；
+- 常驻/季节菜品数值更新只改 ECONOMY_PRODUCTS；冬季菜的材料/时间改
+  island_winter_recipes，成本改其 WINTER_MEAL_COSTS，改完必须过 validate_economy()；
 - 制造产线（木工/工业/电子/手工）走 PT 转化体系，不纳入金币经济，故不在本表。
 """
 
@@ -28,7 +30,9 @@ SHOP_CN_NAMES = {
 }
 
 # 店铺等级参数（wiki 店铺等级表）：
-# slots=餐品格数量, per_slot=每格餐品数量上限, sell_rate=基础售出系数(实际为加成系数, 除以1.6使用)
+# slots=餐品格数量, per_slot=每格餐品数量上限（也是每格每天销量上限）,
+# sell_rate=店铺等级的售出系数。旧版曾按 per_slot x sell_rate / 1.6 估每格销量，
+# 会把 6 件算成 5 件、货架永远填不满；现在只作参考，不参与售价、利润或库存计算。
 SHOP_LEVELS = {
     'bronze':   {'name': '铜牌店铺', 'slots': 2, 'per_slot': 5, 'sell_rate': 0.9},
     'silver':   {'name': '银牌店铺', 'slots': 2, 'per_slot': 6, 'sell_rate': 1.0},
@@ -89,7 +93,7 @@ ECONOMY_PRODUCTS = {
     'tofu_meat': dict(shop='restaurant', cn_name='肉沫烧豆腐', materials={'tofu': 2, 'pork': 1}, time_min=30.0, stamina=6, cost=70.0, price=1300.0, profit=1230.0, seasonal=''),
     'omurice': dict(shop='restaurant', cn_name='蛋包饭', materials={'egg': 4, 'rice': 9}, time_min=20.0, stamina=4, cost=25.3, price=355.0, profit=329.7, seasonal=''),
     'cabbage_tofu': dict(shop='restaurant', cn_name='白菜豆腐汤', materials={'tofu': 1, 'chinese_cabbage': 6}, time_min=30.0, stamina=6, cost=73.35, price=425.0, profit=351.65, seasonal=''),
-    'salad': dict(shop='restaurant', cn_name='蔬菜沙拉', materials={'carrot': 2, 'chinese_cabbage': 3, 'corn': 1}, time_min=10.0, stamina=2, cost=36.68, price=105.0, profit=68.32, seasonal=''),
+    'salad': dict(shop='restaurant', cn_name='蔬菜沙拉', materials={'carrot': 2, 'chinese_cabbage': 3, 'corn': 1}, time_min=10.0, stamina=2, cost=38.89, price=105.0, profit=66.11, seasonal=''),  # Modify by MHY, 成本按补测材料费修正（原 36.68）
     'fish_chip': dict(shop='restaurant', cn_name='炸鱼薯条', materials={'sea_fish': 1, 'potato': 2}, time_min=5.0, stamina=1, cost=11.48, price=300.0, profit=288.52, seasonal=''),
     'onion_fish': dict(shop='restaurant', cn_name='洋葱蒸鱼', materials={'fresh_fish': 3, 'onion': 1}, time_min=30.0, stamina=6, cost=63.33, price=420.0, profit=356.67, seasonal=''),
     'fo_tiao': dict(shop='restaurant', cn_name='佛跳墙', materials={'sea_cucumber': 1, 'chicken': 3, 'sea_fish': 2}, time_min=60.0, stamina=12, cost=215.0, price=2000.0, profit=1785.0, seasonal=''),
@@ -119,7 +123,7 @@ ECONOMY_PRODUCTS = {
     'strawberry_charlotte': dict(shop='juu_eatery', cn_name='草莓夏洛特', materials={'strawberry': 1, 'wheat_flour': 2, 'cheese': 2}, time_min=35.0, stamina=7, cost=60.01, price=1350.0, profit=1289.99, seasonal=''),
     'orchard_duo': dict(shop='juu_eatery', cn_name='果园二重奏', materials={'apple_pie': 1, 'banana_crepe': 1}, time_min=5.0, stamina=1, cost=119.19, price=615.0, profit=495.81, seasonal=''),
     'berry_orange': dict(shop='juu_eatery', cn_name='莓果香橙甜点组', materials={'orange_pie': 1, 'strawberry_charlotte': 1}, time_min=5.0, stamina=1, cost=145.03, price=1730.0, profit=1584.97, seasonal=''),
-    'seafood_rice': dict(shop='juu_eatery', cn_name='海鲜饭', materials={'crab': 1, 'squid': 2, 'rice': 5}, time_min=30.0, stamina=6, cost=296.1, price=900.0, profit=603.9, seasonal=''),
+    'seafood_rice': dict(shop='juu_eatery', cn_name='海鲜饭', materials={'crab': 1, 'squid': 2, 'rice': 5}, time_min=30.0, stamina=6, cost=146.1, price=900.0, profit=753.9, seasonal=''),  # Modify by MHY, 成本按补测材料费修正（原 296.10）
     'succulently_sweet': dict(shop='juu_eatery', cn_name='香甜组合', materials={'corn_cup': 1, 'rice_mango': 1}, time_min=5.0, stamina=1, cost=81.11, price=560.0, profit=478.89, seasonal=''),
     'roasted_skewer': dict(shop='grill', cn_name='碳烤肉串', materials={'pork': 4}, time_min=20.0, stamina=4, cost=13.33, price=390.0, profit=376.67, seasonal=''),
     'chicken_potato': dict(shop='grill', cn_name='禽肉土豆拼盘', materials={'chicken': 5, 'potato': 6}, time_min=30.0, stamina=6, cost=29.44, price=370.0, profit=340.56, seasonal=''),
@@ -142,18 +146,37 @@ ECONOMY_PRODUCTS = {
 }
 
 
-# 基础材料白名单（Add by MHY, 经济表自检）：农田/渔场/牧场/磨坊直接产出的原料，
-# 本身不是岛屿商品、也不该出现在本表里。materials 的每一项必须落在
+# 基础材料白名单（Add by MHY, 经济表自检）：农田/果园/渔场/牧场/磨坊与每日采集
+# 直接产出的原料，本身不是岛屿商品、也不该出现在本表里。materials 的每一项必须落在
 # 「本表商品（自产中间产物）」或本白名单内 —— expand_materials 会把无法识别的名字
 # 当成基础材料静默放过，所以拼写错误的自产材料只能靠这张白名单兜住。
+# 冬季的冬菇/马蹄来自每日采集、青枣/砂糖橘来自果园，产出受季节、采集槽与种植计划
+# 限制：列在这里只表示不再向下展开，不代表无限库存，成本仍按经济表的投入折算。
 BASE_MATERIALS = frozenset({
     'amaranth', 'apple', 'asparagus', 'bamboo_shoot', 'banana', 'carrot', 'chicken',
     'chinese_cabbage', 'chrysanthemum', 'citrus', 'coffee_bean', 'corn', 'crab',
-    'crayfish', 'cucumber', 'egg', 'fresh_fish', 'fresh_honey', 'lavender', 'lemon',
-    'mango', 'matsutake', 'milk', 'onion', 'pear', 'persimmon', 'pineapple', 'pork',
-    'potato', 'rice', 'sea_cucumber', 'sea_fish', 'shrimp', 'soybean', 'squid',
-    'strawberry', 'tea', 'tomato', 'watermelon', 'wheat_flour', 'winter_jasmine',
+    'crayfish', 'cucumber', 'egg', 'fresh_fish', 'fresh_honey', 'green_jujube',
+    'lavender', 'lemon', 'mango', 'matsutake', 'milk', 'onion', 'pear', 'persimmon',
+    'pineapple', 'pork', 'potato', 'rice', 'sea_cucumber', 'sea_fish', 'shrimp',
+    'soybean', 'squid', 'strawberry', 'sugar_tangerine', 'tea', 'tomato',
+    'water_chestnut', 'watermelon', 'wheat_flour', 'winter_jasmine', 'winter_shiitake',
 })
+
+
+def _merge_winter_economy():
+    """
+    把冬季菜品并入本表（Add by MHY）。
+
+    材料/时间由 island_winter_recipes 从游戏配方表推导，本表只补成本/售价/利润，
+    不重复抄写。延迟导入：island_winter_recipes 的 required_base_materials()
+    会反向引用本模块，放在模块级顶部会形成循环。
+    """
+    from module.island.island_winter_recipes import winter_economy_entries
+
+    ECONOMY_PRODUCTS.update(winter_economy_entries())
+
+
+_merge_winter_economy()
 
 
 def validate_economy(products=None):

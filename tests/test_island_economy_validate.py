@@ -50,6 +50,14 @@ class TestValidateEconomy(unittest.TestCase):
         """基础材料白名单与商品表不应重叠，重叠说明分类写错了"""
         self.assertEqual(BASE_MATERIALS & set(ECONOMY_PRODUCTS), set())
 
+    def test_winter_gathered_materials_are_declared_but_not_products(self):
+        """冬季采集/果园原料只登记为终端投入品，不进入商品表；供应仍受季节与槽位限制。"""
+        for material in ('winter_shiitake', 'water_chestnut',
+                         'green_jujube', 'sugar_tangerine'):
+            with self.subTest(material=material):
+                self.assertIn(material, BASE_MATERIALS)
+                self.assertNotIn(material, ECONOMY_PRODUCTS)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -65,12 +65,16 @@ def make_config(season='winter', shops=None, **overrides):
 
 class MealRecipeTableTests(unittest.TestCase):
     def test_meal_table_merges_four_winter_recipes_without_mutating_economy(self):
-        """MEAL_RECIPES 默认包含四道冬季菜，且不写回经济表。"""
+        """MEAL_RECIPES 默认包含四道冬季菜，并复用经济表的完整条目。"""
         self.assertIsNot(W.MEAL_RECIPES, ECONOMY_PRODUCTS)
         for name in WINTER_DISHES:
             with self.subTest(dish=name):
                 self.assertIn(name, W.MEAL_RECIPES)
-                self.assertEqual(W.MEAL_RECIPES[name], WINTER_MEAL_RECIPES[name])
+                self.assertIs(W.MEAL_RECIPES[name], ECONOMY_PRODUCTS[name])
+                self.assertEqual(
+                    {k: W.MEAL_RECIPES[name][k] for k in ('shop', 'time_min', 'materials')},
+                    WINTER_MEAL_RECIPES[name])
+                self.assertGreater(W.MEAL_RECIPES[name]['price'], 0)
         # 已有菜品仍是经济表的同一对象：只做浅拷贝，不复制也不改原表。
         self.assertIs(W.MEAL_RECIPES['tofu'], ECONOMY_PRODUCTS['tofu'])
         self.assertEqual(set(W.TASK_MEALS),

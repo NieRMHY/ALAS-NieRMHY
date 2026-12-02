@@ -3,13 +3,18 @@
 
 方案生成相关测试见 test_island_planner.py。
 """
+import os
+import tempfile
 import unittest
 
+import module.island.island_planner as planner
 from module.island.island_economy import (
+    BASE_MATERIALS,
     EconomyDatabase,
     ECONOMY_PRODUCTS,
     ECONOMY_SHOPS,
 )
+from module.island.island_winter_recipes import WINTER_MEAL_RECIPES
 
 
 class TestEconomyDatabase(unittest.TestCase):
@@ -97,4 +102,127 @@ class TestEconomyDatabase(unittest.TestCase):
         db = EconomyDatabase()
         self.assertEqual(db.cn_name('tofu_combo'), '经典豆腐套餐')
         self.assertEqual(db.cn_name('unknown_thing'), 'unknown_thing')
+
+
+WINTER_DISHES = (
+    'shiitake_chicken_soup',
+    'green_jujube_porridge',
+    'water_chestnut_cake',
+    'sugar_tangerine_daifuku',
+)
+WINTER_GATHERED = (
+    'winter_shiitake',
+    'water_chestnut',
+    'green_jujube',
+    'sugar_tangerine',
+)
+
+
+class TestWinterEconomyData(unittest.TestCase):
+    """冬季菜并入经济表后的售价/利润/季节/货架口径（Add by MHY）。"""
+
+    def test_winter_dishes_are_merged_from_recipe_table(self):
+        """经济表不另抄材料/时间，四道菜直接复用配方推导结果。"""
+        for name in WINTER_DISHES:
+            with self.subTest(dish=name):
+                info = ECONOMY_PRODUCTS[name]
+                self.assertEqual(
+                    {k: info[k] for k in ('shop', 'time_min', 'materials')},
+                    WINTER_MEAL_RECIPES[name])
+                self.assertEqual(info['seasonal'], '冬季特产')
+                self.assertEqual(set(info), set(ECONOMY_PRODUCTS['tofu']))
+
+    def test_winter_dish_costs_and_prices_match_measurement(self):
+        """2026-12 补测：成本/售价/利润落两位小数，利润仍等于 price - cost。"""
+        expected = {
+            'shiitake_chicken_soup': (5.0, 800.0, 795.0),
+            'green_jujube_porridge': (64.44, 120.0, 55.56),
+            'water_chestnut_cake': (0.0, 600.0, 600.0),
+            'sugar_tangerine_daifuku': (180.0, 320.0, 140.0),
+        }
+        for name, (cost, price, profit) in expected.items():
+            with self.subTest(dish=name):
+                info = ECONOMY_PRODUCTS[name]
+                self.assertEqual((info['cost'], info['price'], info['profit']),
+                                 (cost, price, profit))
+                self.assertEqual(info['profit'], round(info['price'] - info['cost'], 2))
+
+    def test_seafood_rice_and_salad_costs_match_measurement(self):
+        """回归：海鲜饭成本 296.10 → 146.10；蔬菜沙拉 36.68 → 38.89。"""
+        seafood = ECONOMY_PRODUCTS['seafood_rice']
+        self.assertEqual((seafood['cost'], seafood['price'], seafood['profit']),
+                         (146.1, 900.0, 753.9))
+        salad = ECONOMY_PRODUCTS['salad']
+        self.assertEqual((salad['cost'], salad['price'], salad['profit']),
+                         (38.89, 105.0, 66.11))
+
+    def test_winter_dishes_are_filtered_to_winter_only(self):
+        """冬菜只在冬季保留；换季时与常驻菜一样被过滤，不会混进其它季节。"""
+        db = EconomyDatabase()
+        names = list(WINTER_DISHES) + ['tofu']
+        for season in ('spring', 'summer', 'autumn'):
+            with self.subTest(season=season):
+                self.assertEqual(db.filter_products(names, season=season), ['tofu'])
+        self.assertEqual(db.filter_products(names, season='winter'), names)
+        self.assertEqual(db.filter_products(names, season='none'), ['tofu'])
+
+    def test_winter_dishes_are_not_recommended_off_season(self):
+        db = EconomyDatabase()
+        for season in ('spring', 'summer', 'autumn'):
+            with self.subTest(season=season):
+                names = {p['name'] for p in db.recommend_products('juu_eatery',
+                                                                  season=season, top=50)}
+                self.assertEqual(names & set(WINTER_DISHES), set())
+        winter = {p['name'] for p in db.recommend_products('juu_eatery',
+                                                           season='winter', top=50)}
+        self.assertEqual({'water_chestnut_cake', 'sugar_tangerine_daifuku'} & winter,
+                         {'water_chestnut_cake', 'sugar_tangerine_daifuku'})
+
+    def test_winter_shelf_rank_uses_single_item_profit(self):
+        """货架排序读单件利润：冬菇炖鸡 795 > 马蹄糕 600 > 大福 140 > 青枣粥 55.56。"""
+        def shelf_rank(name):
+            return 0, -ECONOMY_PRODUCTS[name]['profit']
+
+        self.assertEqual(sorted(WINTER_DISHES, key=shelf_rank), [
+            'shiitake_chicken_soup', 'water_chestnut_cake',
+            'sugar_tangerine_daifuku', 'green_jujube_porridge',
+        ])
+
+    def test_winter_gathered_materials_are_terminal_base_inputs(self):
+        """冬菇/马蹄/青枣/砂糖橘是有限采集或果园投入，不再递归展开成商品。"""
+        db = EconomyDatabase()
+        self.assertEqual(db.expand_materials('shiitake_chicken_soup'),
+                         {'winter_shiitake': 2, 'chicken': 1})
+        for material in WINTER_GATHERED:
+            self.assertIn(material, BASE_MATERIALS)
+            self.assertNotIn(material, ECONOMY_PRODUCTS)
+
+
+class TestWinterShelfRankConsumption(unittest.TestCase):
+    """实际方案生成器：冬季按单件利润选冬菜，换季时不把冬菜排上货架。"""
+
+    def setUp(self):
+        fd, path = tempfile.mkstemp(suffix='.json')
+        os.close(fd)
+        os.remove(path)
+        self._orig = planner.UNPRODUCIBLE_FILE
+        planner.UNPRODUCIBLE_FILE = path
+
+    def tearDown(self):
+        try:
+            os.remove(planner.UNPRODUCIBLE_FILE)
+        except OSError:
+            pass
+        planner.UNPRODUCIBLE_FILE = self._orig
+
+    def test_winter_dishes_enter_shelf_only_in_winter(self):
+        winter_restaurant = planner.plan_shop('restaurant', season='winter')
+        autumn_restaurant = planner.plan_shop('restaurant', season='autumn')
+        self.assertIn('shiitake_chicken_soup', winter_restaurant.shelf)
+        self.assertNotIn('shiitake_chicken_soup', autumn_restaurant.shelf)
+
+        winter_eatery = planner.plan_shop('juu_eatery', season='winter')
+        autumn_eatery = planner.plan_shop('juu_eatery', season='autumn')
+        self.assertIn('water_chestnut_cake', winter_eatery.shelf)
+        self.assertNotIn('water_chestnut_cake', autumn_eatery.shelf)
 
