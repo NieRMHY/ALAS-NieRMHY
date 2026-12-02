@@ -185,9 +185,7 @@ class BusinessStockCheckMixin:
         """
         商品 → 仓库识别模板。
 
-        必须用生产端同一套仓库小图（assets/cn/island_<店>/TEMPLATE_<商品>.png）：
-        经营端的商品图标（BUSINESS_PRODUCT_*）是货架样式，与仓库图标不同，
-        拿去匹配仓库格子相似度只有 0.4 左右，会全部读成 0。
+        复用生产端的仓库小图；经营货架的商品图标样式不同，不用于读仓库。
 
         Args:
             shop_type: 店铺类型标识（restaurant/teahouse/...）
@@ -196,6 +194,10 @@ class BusinessStockCheckMixin:
         Returns:
             Template 或 None（该商品没有仓库模板）
         """
+        if (shop_type, name) == ('juu_coffee', 'cheese'):
+            # Modify by MHY, 芝士是跨店中间品，后厨从岛屿公共素材读取它。
+            from module.island.assets import TEMPLATE_CHEESE
+            return TEMPLATE_CHEESE
         path = f'./assets/cn/island_{shop_type}/TEMPLATE_{name.upper()}.png'
         if not os.path.exists(path):
             return None

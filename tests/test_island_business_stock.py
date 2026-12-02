@@ -30,6 +30,30 @@ def make_item(name):
     return {'name': name, 'button': None}
 
 
+class TestWarehouseTemplates(unittest.TestCase):
+    def test_coffee_cheese_matches_only_a_visible_warehouse_icon(self):
+        import numpy as np
+        from module.island.assets import TEMPLATE_CHEESE
+        from module.island.warehouse import WarehouseOCR
+
+        host = FakeBusiness([], [])
+        template = host._stock_check_template('juu_coffee', 'cheese')
+        self.assertIs(template, TEMPLATE_CHEESE)
+        self.assertIsNone(host._stock_check_template('juu_coffee', 'missing_icon'))
+        warehouse = WarehouseOCR()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertIsNone(warehouse.ocr_item_quantity(frame, template, strict=True))
+        _, _, cell = next(iter(warehouse.warehouse_grid.generate()))
+        x, y = cell.area[:2]
+        icon = template.image
+        h, w = icon.shape[:2]
+        frame[y:y + h, x:x + w] = icon
+        # Add by MHY, 真实图标经过网格匹配，只模拟数量识别，避免依赖游戏或字库。
+        with patch.object(warehouse, '_quantity_digit', return_value=Mock(quantity=7)) as digit:
+            self.assertEqual(warehouse.ocr_item_quantity(frame, template, strict=True), 7)
+            self.assertEqual(digit.call_args.args[0].area, cell.area)
+
+
 class TestReplaceMissingProducts(unittest.TestCase):
 
     def setUp(self):
