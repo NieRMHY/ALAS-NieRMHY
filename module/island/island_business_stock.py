@@ -120,13 +120,14 @@ class BusinessStockCheckMixin:
                 candidates.append(product)
         return candidates
 
-    def replace_missing_products(self, shop_name, counts):
+    def replace_missing_products(self, shop_name, counts, protected=()):
         """
         按库存数决定上架清单：没货的商品用有货的高利润候选替换。
 
         Args:
             shop_name: 商店中文名
             counts: {商品英文名: 仓库库存}
+            protected: 只排除临时替补，不影响用户已经选中的商品
 
         Returns:
             tuple: (new_products, replacements)
@@ -139,7 +140,7 @@ class BusinessStockCheckMixin:
 
         ranked = self.rank_shop_products(shop_name)
         # 已在清单里的商品不再作为替补（同一商品占两格没有意义）
-        reserved = {p['name'] for p in products}
+        reserved = {p['name'] for p in products}.union(protected)
         used = set()
         new_products = []
         replacements = []
@@ -274,7 +275,12 @@ class BusinessStockCheckMixin:
 
         # Add by MHY, 空货架补位只使用本轮读数；落实例不落盘，避免下一轮复用过期库存。
         self.record_stock_counts(shop_name, counts)
-        new_products, replacements = self.replace_missing_products(shop_name, counts)
+        new_products, replacements = products, []
+        if any(0 <= counts.get(p['name'], -1) < self.STOCK_MIN for p in products):
+            # Modify by MHY, 缺货替补与空格补位同样会卖掉库存，不能动用别店的套餐原料。
+            protected, ready = self._fill_protected_items(shop_name)
+            if ready:
+                new_products, replacements = self.replace_missing_products(shop_name, counts, protected)
         for missing, candidate, stock in replacements:
             logger.info(f"[岛屿-库存校验] {shop_name} {missing} 无库存，"
                         f"替换为 {candidate}（库存 {stock}）")

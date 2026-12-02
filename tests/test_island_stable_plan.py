@@ -8,7 +8,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-from module.island.island_economy import ECONOMY_PRODUCTS
+from module.island.island_economy import ECONOMY_PRODUCTS, EconomyDatabase
 from module.island.island_planner import (
     SHOP_TASKS,
     ShopPlan,
@@ -126,6 +126,26 @@ class StablePlanTests(unittest.TestCase):
                     for name, qty in plan.meals if name in plan.shelf)
         self.assertEqual(slots, 19)
         self.assertEqual(units, 126)
+
+    def test_full_sale_ledger_excludes_intermediate_sales(self):
+        plans = self.call()
+        retail = {name: qty for plan in plans.values() for name, qty in plan.meals
+                  if name in plan.shelf}
+        gross = sum(ECONOMY_PRODUCTS[name]['price'] * qty for name, qty in retail.items())
+        cost = sum(ECONOMY_PRODUCTS[name]['cost'] * qty for name, qty in retail.items())
+        self.assertEqual(gross, 113170)
+        self.assertAlmostEqual(cost, 11636.69)
+        self.assertAlmostEqual(gross - cost, 101533.31)
+        raw = EconomyDatabase().batch_materials(retail)
+        needed = {'milk': 130, 'pork': 124, 'chicken': 95, 'soybean': 450, 'rice': 210,
+                  'sea_cucumber': 6, 'sea_fish': 12, 'crab': 6, 'squid': 12, 'honey': 0}
+        self.assertEqual({name: raw.get(name, 0) for name in needed}, needed)
+
+    def test_missing_level_does_not_assume_diamond(self):
+        config = make_config()
+        del config.values['IslandBusiness.IslandBusiness.ShopLevel']
+        with self.assertRaisesRegex(ValueError, '未设置.*钻石'):
+            self.call(config=config)
 
     def test_meals_hold_only_top_level_and_required_cross_shop(self):
         plans = self.call()

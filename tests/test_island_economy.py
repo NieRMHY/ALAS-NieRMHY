@@ -168,7 +168,7 @@ class TestWinterEconomyData(unittest.TestCase):
 
     def test_winter_dishes_are_not_recommended_off_season(self):
         db = EconomyDatabase()
-        for season in ('spring', 'summer', 'autumn'):
+        for season in ('spring', 'summer', 'autumn', 'none'):
             with self.subTest(season=season):
                 names = {p['name'] for p in db.recommend_products('juu_eatery',
                                                                   season=season, top=50)}

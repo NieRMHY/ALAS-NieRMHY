@@ -38,7 +38,7 @@ STABLE_SHELVES = {
 }
 SHOP_ORDER = tuple(STABLE_SHELVES)
 
-# 当前账号的每格容量基准：每格基础 6 份 + 店员容量加成（有鱼/简餐无加成）。
+# 固定菜单的容量前提：每格基础 6 份；白熊、烤肉、咖啡各需 1 份店员加成。
 BASELINE_PER_SLOT = {
     'restaurant': 6,
     'teahouse': 7,
@@ -75,7 +75,7 @@ def stable_19_plan(config):
 
 def _require_diamond(config):
     """店铺等级必须是钻石：货架格数与每格容量基准都按钻石店定义。"""
-    level = str(config.cross_get(SHOP_LEVEL_KEY, default=SHOP_LEVEL) or SHOP_LEVEL).lower()
+    level = str(config.cross_get(SHOP_LEVEL_KEY, default=None) or '未设置').lower()
     if level == SHOP_LEVEL:
         return
     name = SHOP_LEVELS.get(level, {}).get('name', level)
@@ -155,7 +155,7 @@ def _expand_requirements(plans):
 
 
 def _require_post_capacity(plans):
-    """现有岗位必须承受自身工时（沿用规划器 85% 有效岗位工时口径）。"""
+    """稳定预设只使用现有岗位全天工时的 85%。"""
     issues = []
     for shop in SHOP_ORDER:
         plan = plans[shop]

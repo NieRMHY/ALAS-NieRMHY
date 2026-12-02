@@ -4828,6 +4828,12 @@
       "True": "Enabled",
       "False": "Disabled"
     },
+    "ApplyStable19": {
+      "name": "Apply stable 19-slot menu",
+      "help": "On the next island task, replace the production and shelf lists for all five shops once, leaving one restaurant slot empty. Requires diamond shops with capacities of 6/7/6/7/7 per slot, in shop order. If a check fails, the menu stays unchanged; see the log for details.",
+      "True": "Enabled",
+      "False": "Disabled"
+    },
     "PlanVerifiedOnly": {
       "name": "Verified products only",
       "help": "Only schedule products this account has proven it can produce, avoiding unlock-related restarts",

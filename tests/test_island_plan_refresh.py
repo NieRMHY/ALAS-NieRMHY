@@ -157,6 +157,86 @@ class TestRefreshSwitch(unittest.TestCase):
         self.assertEqual(config.saved, saved_before)
 
 
+class TestStable19Switch(unittest.TestCase):
+    def test_winter_applies_exact_menu_once_and_preserves_other_settings(self):
+        from module.island.island_plan_refresh import REFRESH_KEY, STABLE_19_KEY
+
+        preserved = {
+            'IslandPlan.IslandPlan.Season': 'winter',
+            'IslandPlan.IslandPlan.PlanVerifiedOnly': False,
+            'IslandBusiness.IslandBusiness.ShopLevel': 'diamond',
+            'IslandBusiness.IslandBusinessShop2.Char1': 'Cheshire',
+            'IslandBusiness.IslandBusinessShop4.Char1': 'August',
+            'IslandBusiness.IslandBusinessShop5.Char1': 'Cheshire',
+            'IslandBusiness.IslandBusiness.FillEmptySlots': True,
+            'IslandBusiness.IslandBusiness.Batch1Shops': [4, 1, 5],
+            'IslandRestaurant.IslandRestaurantNextTask.AwayCook': 'tofu',
+            'IslandSeasonPlan.IslandSeasonPlan.Need_strawberry_charlotte': 25,
+        }
+        config = FakeConfig({**preserved, STABLE_19_KEY: True, REFRESH_KEY: True,
+                             'IslandBusiness.IslandBusinessShop1.Product4': 'hearty_meal',
+                             'IslandRestaurant.IslandRestaurant.Meal8': 'hearty_meal',
+                             'IslandRestaurant.IslandRestaurant.MealNumber8': 19})
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch('module.island.island_plan_refresh.GENERATED_FILE', os.path.join(tmp, 'shelves.json')),
+            patch('module.island.island_stable_plan.load_unproducible', return_value=set()),
+            patch('module.island.island_plan_refresh.plan_all') as generic,
+            patch.object(config, 'cross_set_many', wraps=config.cross_set_many) as write,
+        ):
+            self.assertTrue(refresh_plan_if_requested(config))
+            self.assertFalse(refresh_plan_if_requested(config))
+            from module.island.island_plan_refresh import _manual_shelf
+            self.assertEqual(_manual_shelf(config), {})
+            config.cross_set('IslandBusiness.IslandBusinessShop1.Product4', 'hearty_meal')
+            self.assertIn('hearty_meal', _manual_shelf(config)['restaurant'])
+        generic.assert_not_called()
+        write.assert_called_once()
+        changes = write.call_args.args[0]
+        self.assertEqual(len(changes), 5 * (8 * 2 + 5) + 2)
+        self.assertIs(changes[STABLE_19_KEY], False)
+        self.assertIs(changes[REFRESH_KEY], False)
+        self.assertEqual(changes['IslandBusiness.IslandBusinessShop1.Product4'], 'None')
+        self.assertEqual(changes['IslandRestaurant.IslandRestaurant.Meal8'], 'None')
+        self.assertEqual(changes['IslandRestaurant.IslandRestaurant.MealNumber8'], 0)
+        self.assertEqual(changes['IslandJuuCoffee.IslandJuuCoffee.Meal5'], 'cheese')
+        self.assertEqual(changes['IslandJuuCoffee.IslandJuuCoffee.MealNumber5'], 12)
+        shelves = [v for k, v in changes.items() if '.Product' in k and v != 'None']
+        self.assertEqual(len(shelves), 19)
+        self.assertNotIn('strawberry_charlotte', shelves)
+        self.assertNotIn('cheese', shelves)
+        for key, value in preserved.items():
+            self.assertNotIn(key, changes)
+            self.assertEqual(config.values[key], value)
+
+    def test_failed_preset_consumes_requests_without_changing_menus(self):
+        from module.island.island_plan_refresh import REFRESH_KEY, STABLE_19_KEY
+
+        original = {'IslandBusiness.IslandBusiness.ShopLevel': 'silver',
+                    'IslandBusiness.IslandBusinessShop1.Product2': 'salad',
+                    'IslandRestaurant.IslandRestaurant.MealNumber4': 38,
+                    'IslandPlan.IslandPlan.PlanMineVerified': False}
+        config = FakeConfig({**original, STABLE_19_KEY: True, REFRESH_KEY: True})
+        with (
+            patch('module.island.island_plan_refresh.plan_all') as generic,
+            patch('module.island.island_plan_refresh.save_generated') as provenance,
+        ):
+            self.assertFalse(refresh_plan_if_requested(config))
+            self.assertFalse(refresh_plan_if_requested(config))
+        generic.assert_not_called()
+        provenance.assert_not_called()
+        self.assertEqual(config.values, {**original, STABLE_19_KEY: False, REFRESH_KEY: False})
+
+    def test_winter_gap_refresh_alone_never_applies_stable_preset(self):
+        from module.island.island_plan_refresh import REFRESH_KEY, STABLE_19_KEY
+
+        config = FakeConfig({REFRESH_KEY: True, STABLE_19_KEY: False,
+                             'IslandPlan.IslandPlan.Season': 'winter'})
+        with patch('module.island.island_stable_plan.stable_19_plan') as preset:
+            self.assertFalse(refresh_plan_if_requested(config))
+        preset.assert_not_called()
+
+
 class TestExtraMealsSwitch(unittest.TestCase):
     """PlanExtraMeals（额外餐品排产，默认关）被读取并透传给 plan_all。
 

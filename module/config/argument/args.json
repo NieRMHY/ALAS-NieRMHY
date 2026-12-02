@@ -16661,6 +16661,14 @@
           false
         ]
       },
+      "ApplyStable19": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
       "PlanVerifiedOnly": {
         "type": "checkbox",
         "value": true,

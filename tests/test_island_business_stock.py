@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from module.island.island_business import IslandBusiness
 from module.island.island_business_stock import BusinessStockCheckMixin
 
 
@@ -14,6 +15,8 @@ class FakeBusiness(BusinessStockCheckMixin):
     """最小宿主：只实现库存校验依赖的属性与查找方法。"""
 
     SHOP_SEASON_MAP = {'有鱼餐馆': 'restaurant'}
+    _business_season = IslandBusiness._business_season
+    _fill_protected_items = IslandBusiness._fill_protected_items
 
     def __init__(self, products, active):
         self.shop_products = {'有鱼餐馆': list(products)}
@@ -191,18 +194,20 @@ class TestStockCheckReadings(unittest.TestCase):
         host = FakeBusiness([make_item('tofu_combo'), make_item('hearty_meal')],
                             [make_item('tofu_combo')])
         host.device = Mock()
-        host.config = SimpleNamespace(IslandBusiness_FillEmptySlots=False)
+        host.config = SimpleNamespace(IslandBusiness_FillEmptySlots=False,
+                                      cross_get=lambda key, default=None: (
+                                          'winter' if key == 'IslandPlan.IslandPlan.Season' else default))
         host.goto_warehouse_within_postmanage = Mock()
         host._stock_check_template = Mock(side_effect=lambda shop, name: name)
         host._rotate_away_cook = Mock()
         return host
 
-    def check(self, host, readings):
+    def check(self, host, readings, shop='有鱼餐馆'):
         with patch('module.island.island_business_stock.WarehouseOCR') as warehouse, \
                 patch('module.island.island_business_stock.logger') as log, \
                 patch('PIL.Image.fromarray'):
             warehouse.return_value.ocr_item_quantity.side_effect = readings
-            result = host.check_configured_products_stock('有鱼餐馆')
+            result = host.check_configured_products_stock(shop)
             for call in warehouse.return_value.ocr_item_quantity.call_args_list:
                 self.assertTrue(call.kwargs['strict'])
         return result, log
@@ -227,6 +232,26 @@ class TestStockCheckReadings(unittest.TestCase):
         result, _ = self.check(host, [0, 6])
         self.assertEqual(result, 1)
         self.assertEqual(host.active_products['有鱼餐馆'][0]['name'], 'hearty_meal')
+
+    def test_missing_coffee_keeps_cheese_for_another_shops_combo(self):
+        host = self.make_host()
+        shop = '啾咖啡'
+        host.SHOP_SEASON_MAP = {shop: 'juu_coffee'}
+        host.shop_products = {shop: [make_item(name) for name in ('morning_light', 'cheese')]}
+        host.active_products = {shop: [make_item('morning_light')]}
+        values = {'IslandPlan.IslandPlan.Season': 'spring',
+                  'IslandBusiness.IslandBusinessShop3.Product1': 'berry_orange'}
+        host.config.cross_get = lambda key, default=None: values.get(key, default)
+        result, _ = self.check(host, [0, 12], shop)
+        self.assertEqual(result, 0)
+        self.assertEqual(host.active_products[shop], [make_item('morning_light')])
+
+    def test_unknown_reserves_leave_missing_menu_item_in_place(self):
+        host = self.make_host()
+        host.config.cross_get = lambda key, default=None: default
+        result, _ = self.check(host, [0, 6])
+        self.assertEqual(result, 0)
+        self.assertEqual(host.active_products['有鱼餐馆'], [make_item('tofu_combo')])
 
     def test_readings_are_recorded_for_same_run_fill(self):
         """空货架补位只使用本轮库存校验读数，校验完必须留一份给同轮经营。"""

@@ -1972,6 +1972,11 @@ IslandPlan:
     type: checkbox
     value: false
     option: [ true, false ]
+  # Add by MHY, 固定菜单由用户单独选用；赛季自动刷新不触发它。
+  ApplyStable19:
+    type: checkbox
+    value: false
+    option: [ true, false ]
   PlanVerifiedOnly:
     type: checkbox
     value: true

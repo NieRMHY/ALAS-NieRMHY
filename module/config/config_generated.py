@@ -973,6 +973,7 @@ class GeneratedConfig:
     # 配置组 `IslandPlan`
     IslandPlan_Season = 'spring'  # spring, summer, autumn, winter
     IslandPlan_RefreshPlan = False  # True, False
+    IslandPlan_ApplyStable19 = False  # True, False
     IslandPlan_PlanVerifiedOnly = True  # True, False
     IslandPlan_PlanMineVerified = True  # True, False
     IslandPlan_PlanShelfSlots = 4

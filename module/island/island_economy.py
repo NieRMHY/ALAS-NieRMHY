@@ -292,8 +292,8 @@ class EconomyDatabase:
     def price_of(self, name):
         """商品售价，未知返回 0。
 
-        Modify by MHY, 售价不是货架指标：每格每天固定卖 per_slot 件，一格收益是
-        per_slot x 单件利润，货架排序用 profit（见 island_planner.shelf_rank）。
+        满售时一格贡献为每格容量乘以单件利润。容量不是实际销量；货架排序用
+        profit（见 island_planner.shelf_rank）。
         """
         info = ECONOMY_PRODUCTS.get(name)
         return info['price'] if info else 0
@@ -347,7 +347,7 @@ class EconomyDatabase:
         for k, v in ECONOMY_PRODUCTS.items():
             if v['shop'] != shop or k in exclude:
                 continue
-            if v['seasonal'] and keep_cn and v['seasonal'] != keep_cn:
+            if v['seasonal'] and season is not None and v['seasonal'] != keep_cn:
                 continue
             items.append(dict(v, name=k, profit_per_min=v['profit'] / v['time_min']))
         items.sort(key=lambda x: -x['profit_per_min'])

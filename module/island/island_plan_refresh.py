@@ -1,6 +1,6 @@
 """岛屿计划总览：一次性「刷新生产/上架方案」开关（Add by MHY，独立模块）。
 
-WebUI 岛屿计划 → 总览 里勾选「刷新生产/上架方案」后，下一次任意岛屿任务
+WebUI 岛屿计划 → 全局配置里勾选「刷新生产/上架方案」后，下一次任意岛屿任务
 启动时会执行一次：
 
     1.（可选）从最近日志刷新「已验证可生产」白名单
@@ -26,11 +26,11 @@ from module.island.island_state import state_file
 from module.logger import logger
 
 REFRESH_KEY = 'IslandPlan.IslandPlan.RefreshPlan'
+STABLE_19_KEY = 'IslandPlan.IslandPlan.ApplyStable19'
 VERIFIED_KEY = 'IslandPlan.IslandPlan.PlanVerifiedOnly'
 MINE_KEY = 'IslandPlan.IslandPlan.PlanMineVerified'
 SHELF_KEY = 'IslandPlan.IslandPlan.PlanShelfSlots'
-# Add by MHY, 额外餐品开关（默认关闭）：货架每格每天固定卖 per_slot 件，不在货架上的
-# 商品卖不掉，用剩余工时生产只会占满槽位、把赛季囤积挤掉
+# 默认只为货架和任务备货；额外成品会占用岗位和生产清单槽位。
 EXTRA_MEALS_KEY = 'IslandPlan.IslandPlan.PlanExtraMeals'
 SEASON_KEY = 'IslandPlan.IslandPlan.Season'
 # 店铺等级：货架格数的兜底来源（见 plan_shelf_slots）
@@ -354,6 +354,36 @@ def request_refresh_on_gap_change(config, season):
     return True
 
 
+def _apply_stable_19(config):
+    # Add by MHY, 两个请求同时到达时以用户选的固定菜单为准，普通刷新不留到下一轮。
+    changes = {STABLE_19_KEY: False}
+    if config.cross_get(REFRESH_KEY, default=False):
+        changes[REFRESH_KEY] = False
+    try:
+        from module.island.island_stable_plan import stable_19_plan
+
+        if config.cross_get(VERIFIED_KEY, default=True) and config.cross_get(MINE_KEY, default=True):
+            refresh_verified_from_logs()
+        plans = stable_19_plan(config)
+        changes.update(config_key_values(plans))
+    except ValueError as exc:
+        logger.warning(f'[岛屿-19格排班] 保留原菜单：{exc}')
+        applied = False
+    except Exception:
+        logger.exception('[岛屿-19格排班] 生成失败，保留原菜单')
+        applied = False
+    else:
+        applied = True
+
+    config.cross_set_many(changes)
+    if applied:
+        save_generated(plans)
+        logger.info('[岛屿-19格排班] 已应用五店生产目标与上架菜单；未改动店员、岗位或分批设置')
+        for plan in plans.values():
+            logger.info(f"[岛屿-19格排班] {plan.cn_name}: {'；'.join(plan.notes)}")
+    return applied
+
+
 def refresh_plan_if_requested(config):
     """
     总览开关勾选时刷新一次生产/上架方案。
@@ -364,6 +394,8 @@ def refresh_plan_if_requested(config):
     Returns:
         bool: 是否执行了刷新
     """
+    if config.cross_get(STABLE_19_KEY, default=False):
+        return _apply_stable_19(config)
     if not config.cross_get(REFRESH_KEY, default=False):
         return False
 
