@@ -567,6 +567,7 @@ stateDiagram-v2
 - **不要把地图定义改成数据文件**。`battle_N` 是策略代码，与网格数据同文件是刻意设计；`Config` 类里「generated config」标记段由 `dev_tools/map_extractor.py` 生成，手工修改会被覆盖。
 - **`d3_3` 特殊别名**：UI 导航用 `d3` 的入口，逻辑加载 `d3_3.py`；该别名只在目录里确实存在 `d3_3.py` 时启用。改名或挪目录会同时影响 `campaign_get_entrance` 与 `handle_stage_name` 两处。
 - **`AUTO_SEARCH_WITHDRAW`**：自律寻敌运行中撤退按钮被开关替换，普通 `withdraw()` 会卡死（#275），故三战撤退图需置 `AUTO_SEARCH_WITHDRAW = True` 走 `auto_search_withdraw()`。普通地图保持 `False`，否则 Boss 战败会被误撤退。
+- **15章移敌的确认顺序**：`campaign_15_base._mob_move` 先处理 `MOB_MOVE` 确认框并置 `move_confirmed`；旧截图里确认框与移动控件重叠、确认后控件残留时都不再点目标格。调整该循环时保持「确认优先、确认后只等地图」。
 - **活动结束联动会写别人的配置**：`_disable_tasks()` 修改同活动全部任务的 `Scheduler.Enable` 与心情温泉开关，并把 GemsFarming 重置回 2-4。调整禁用逻辑时必须同时检查 `_reset_gems_farming` 的回退目标。
 - **override 的可见性**：`config.override()` 作用于运行时副本；同键重复覆盖会更新值而非报错，作战档案的开荒策略切换依赖这一语义。反过来，依赖 `len(config.modified)` 判断「有修改需保存」的代码会被额外 override 干扰。
 - **停止条件的 `oil_check` 参数**：自动搜索菜单里读不到石油（OCR 区域被遮挡），循环里两处 `triggered_stop_condition` 分别传 `not is_in_auto_search_menu()` 与 `False`，调整判断顺序时勿破坏该语义。
