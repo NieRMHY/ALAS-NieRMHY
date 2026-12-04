@@ -16,8 +16,10 @@ const {MockApiError} = vi.hoisted(() => {
 })
 vi.mock('../api/client', () => ({api: {request: vi.fn()}, ApiError: MockApiError}))
 const connection = vi.hoisted(() => ({value: 'ready'}))
+// 实例列表由各用例替换：区域支持与“切实例后预览作废”都靠它。
+const app = vi.hoisted(() => ({instances: [] as unknown[]}))
 vi.mock('../app/context', () => ({useConnection: () => connection.value, useApp: () => ({
-  ui: (key: Parameters<typeof translateUi>[1]) => translateUi('zh-CN', key), instances: [], notify: vi.fn(),
+  ui: (key: Parameters<typeof translateUi>[1]) => translateUi('zh-CN', key), instances: app.instances, notify: vi.fn(),
 })}))
 
 const report: DockReport = {instance: 'test', revision: 'r1', updated_at: '', min_level: 1, max_level: 125,
@@ -26,8 +28,11 @@ const onReport = vi.fn(), onBusy = vi.fn()
 function page(value: DockReport | undefined, locked = false) {
   return render(<ScanUpdate instance="test" report={value} locked={locked} onReport={onReport} onBusy={onBusy}/>)
 }
+const instance = (region: 'cn' | 'en' | 'jp' | 'tw', status = 'idle', name = 'test') =>
+  ({name, status, serial: '', server: region, region, currentTask: null})
 beforeEach(() => {
   localStorage.clear(); connection.value = 'ready'; vi.clearAllMocks()
+  app.instances = []
   vi.mocked(api.request).mockReset()
 })
 afterEach(() => {cleanup(); vi.restoreAllMocks()})
@@ -118,5 +123,54 @@ describe('batch apply of pending differences', () => {
     await waitFor(() => expect(api.request).toHaveBeenCalledWith('dock.report', {instance: 'test'}))
     await waitFor(() => expect(onReport).toHaveBeenCalledWith(latest))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('待采纳数据已变化，请重新载入'))
+  })
+})
+
+describe('scan availability by game region', () => {
+  const scanButton = () => screen.getByRole<HTMLButtonElement>('button', {name: '扫描船坞'})
+
+  it('allows CN and EN, which the dock scanner supports', () => {
+    for (const region of ['cn', 'en'] as const) {
+      app.instances = [instance(region)]
+      const view = page(report)
+      expect(scanButton().disabled, region).toBe(false)
+      expect(scanButton().title, region).toBe('')
+      view.unmount()
+    }
+  })
+
+  it('keeps JP and TW blocked with the unsupported hint', () => {
+    for (const region of ['jp', 'tw'] as const) {
+      app.instances = [instance(region)]
+      const view = page(report)
+      expect(scanButton().disabled, region).toBe(true)
+      expect(scanButton().title, region).toContain('目前仅支持国服与国际服')
+      view.unmount()
+    }
+  })
+})
+
+describe('batch preview binding', () => {
+  const openPreview = () => {
+    fireEvent.click(screen.getByRole('button', {name: /应用全部可确认差异/}))
+    return waitFor(() => {const element = document.querySelector('dialog'); expect(element).toBeTruthy(); return element as HTMLElement})
+  }
+  it('drops the preview when the ledger revision changes, without writing', async () => {
+    app.instances = [instance('cn')]
+    const view = page(pendingReport())
+    await openPreview()
+    // 差异版本没变、账本版本变了：预览作废，不能悄悄改用新 revision 提交。
+    view.rerender(<ScanUpdate instance="test" report={pendingReport({revision: 'r2'})} locked={false} onReport={onReport} onBusy={onBusy}/>)
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    expect(api.request).not.toHaveBeenCalledWith('dock.applyPending', expect.anything())
+  })
+
+  it('drops the preview when the instance changes, without writing', async () => {
+    app.instances = [instance('cn')]
+    const view = page(pendingReport())
+    await openPreview()
+    view.rerender(<ScanUpdate instance="other" report={pendingReport({instance: 'other'})} locked={false} onReport={onReport} onBusy={onBusy}/>)
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    expect(api.request).not.toHaveBeenCalledWith('dock.applyPending', expect.anything())
   })
 })
