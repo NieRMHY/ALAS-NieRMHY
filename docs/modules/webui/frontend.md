@@ -188,7 +188,7 @@ Socket 地址始终由 `new URL('api/v1/ws', document.baseURI)` 生成，并按�
 - 远端图片加载状态与全站图片淡入（`RemoteImage.tsx`、`use-visible-image.ts`、`app/image-loading.ts`）：只请求调用方传入的地址与显式 `fallbackSrc`，不自行拼备用域名。
 - 船坞详情扫描选项（`ScanUpdate.tsx` 的「扫描基础属性」「扫描技能等级」「覆盖扫描」）与扫描结束后自动重读（`FleetAnalysis.tsx`）、导出船坞 JSON 时的另存为窗口。
 - `@tanstack/react-virtual` 作为本地依赖引入（`package.json` / `package-lock.json`），只服务 `FleetVirtualViews`，不属于上游 Tailwind 体系。
-- 船坞「应用全部可确认差异」（`dock.applyPending`）的预览/确认/版本冲突接线：前端已按后端 `DockService.apply_pending` 的语义实现并带 mock 派发；浏览器回归依赖 `dev_tools/mind_calculator_mock` 同步支持该动作，未就绪时 e2e 不启用。
+- 船坞「应用全部可确认差异」（`dock.applyPending`）：浏览器用完整扫描夹具暂存一批新增、修改、移除和同名待匹配差异。打开预览不会写入；确认只提交一次，并校验预览时的两个版本。前三类变更写入模拟船坞账本，同名待匹配项保留供人工选择。
 
 **未接纳（保留本地实现）**
 
