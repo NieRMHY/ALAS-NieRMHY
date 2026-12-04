@@ -57,6 +57,21 @@ AzurPilot 在执行任务时天然经过大量战斗结算与资源画面。这�
 
 当前模板仅经过国服 1280×720 截图验证。离线验证入口为 `tests/test_storage_statistics.py`、`tests/test_storage_amount_glyphs.py`、`tests/test_storage_statistics_recovery.py` 、`tests/test_storage_statistics_paging.py` 和 `tests/test_storage_overlap_history.py`，覆盖三行标定、紫色边界、行号完整性、独立数量失败帧及采样相位、灰度与粘连拆分组合、单格失败后继续扫描及保存、同页与末页的单格冲突、不可扫描错误退出和旧重叠兼容。合成相位与离线回放不能代替整仓实机验收；真实验证需指定实例与任务范围，并使用设备内置原生截图。
 
+### 仓库目录 v2 与连续取帧扫描
+
+目录 `assets/stats/storage_items/catalog.json` 升级到 `version: 2`：除原有 25 个具名物品外，
+其余 1415 项材料以内容摘要身份 `Material_<hash>` 登记，并带中文名；旧语义 id 保留在 `aliases` 中，
+`merge_items()` / `merge_timeline()` 用别名把历史快照合并到新身份，旧库不需要重跑。
+`StorageCatalog.template_digest` 把清单、图标和数量字形一起算进快照版本，资源变动会让旧快照要求重扫。
+
+`_scan_pass()` 先看 `_supports_continuous_capture(catalog)`：目录是 v2、设备不是
+`azurpilot_android`、且不走 HTTP 云手机时，用 `module/device/scroll_capture.py` 的
+`scroll_capture_device()` 边按住边取帧拼行（细节见 [device-scan-sessions.md](../device-scan-sessions.md)）；
+其余情况退回 `_scan_paged()` 的三行分页标定。两条路径共用同一套 `recognize_rows()` / 标定 / 原子提交，
+`GRID_AREA` 从 40px 起裁剪（列表停在行间时首个完整卡框可能出现在顶部栏下缘 50px 处），
+`_is_material_rectangle()` 接受 126–134px 的内框，`_grid_starts()` 允许外框与内框起点相差 6px，
+七列不齐时按 `MATERIAL_COLUMNS` 标准坐标补齐后再逐格验边框。
+
 ### 负责
 
 - 战斗/搜索结算截图的保存（`DropRecord_SaveFolder`）与本地解析入库（SQLite `config/azurpilot.db`）

@@ -50,7 +50,10 @@ class GrayAmountTests(unittest.TestCase):
     def test_independent_native_failure_frame_uses_item_templates_and_reads_all_counts(self):
         # 本帧未参与 amount_glyphs 模板生成；旧版在同一帧持续拒绝读取 20。
         rows = recognize_rows(load_image(str(FIXTURES / 'live_unseen_amounts.png')), self.catalog)
-        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier],
+        # 目录 v2 会额外识别 Material_* 身份，这里只核对这张原生帧里的设计图数量。
+        plans = ('PrototypeGearPartsT5', 'GearDesignPlanGunT5', 'GearDesignPlanTorpedoT5',
+                 'GearDesignPlanAntiAirT5', 'GearDesignPlanPlaneT5')
+        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier in plans],
                          [('PrototypeGearPartsT5', 153), ('GearDesignPlanGunT5', 46),
                           ('GearDesignPlanTorpedoT5', 20), ('GearDesignPlanAntiAirT5', 46),
                           ('GearDesignPlanPlaneT5', 58)])
@@ -73,7 +76,10 @@ class GrayAmountTests(unittest.TestCase):
 
     def test_unseen_metal_frame_reads_zero_without_training_on_this_failure(self):
         rows = recognize_rows(load_image(str(FIXTURES / 'live_unseen_metals.png')), self.catalog)
-        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier],
+        metals = ('PlateGunT4', 'PlateTorpedoT4', 'PlateAntiAirT4', 'PlatePlaneT4', 'PrototypeGearPartsT4',
+                  'Ultra_High_Purity_Metals', 'Military_Grade_Electronic_Components', 'HBX_Blend_Gunpowder',
+                  'High_Durability_Elastomers', 'Superconductive_Metals')
+        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier in metals],
                          [('PlateGunT4', 497), ('PlateTorpedoT4', 1659), ('PlateAntiAirT4', 1269),
                           ('PlatePlaneT4', 1629), ('PrototypeGearPartsT4', 745),
                           ('Ultra_High_Purity_Metals', 5016), ('Military_Grade_Electronic_Components', 3585),
@@ -89,14 +95,17 @@ class GrayAmountTests(unittest.TestCase):
         # 独立原始帧：8/9 需要灰度匹配，粘连的 71/77 需要二值拆分，不新增训练模板。
         rows = recognize_rows(load_image(str(FIXTURES / 'live_connected_gold_amounts.png')),
                               self.catalog, target_only=True)
-        self.assertEqual({card.identifier: card.amount for row in rows for card in row if card.identifier}, {
+        expected = {
             'PlateGunT4': 104, 'PlateTorpedoT4': 1732, 'PlateAntiAirT4': 980, 'PlatePlaneT4': 1750,
             'PrototypeGearPartsT4': 767, 'Ultra_High_Purity_Metals': 5126,
             'Military_Grade_Electronic_Components': 3683, 'HBX_Blend_Gunpowder': 3865,
             'High_Durability_Elastomers': 5759, 'Superconductive_Metals': 4296,
             'Corrosion_Resistant_Alloys': 5396, 'GearDesignPlanGunT4': 716,
             'GearDesignPlanTorpedoT4': 871, 'GearDesignPlanAntiAirT4': 913,
-            'GearDesignPlanPlaneT4': 779, 'SecretDesignPlanT4': 794})
+            'GearDesignPlanPlaneT4': 779, 'SecretDesignPlanT4': 794}
+        # 目录 v2 会额外识别 Material_* 身份，只核对既有物品的数量口径。
+        self.assertEqual({card.identifier: card.amount for row in rows for card in row
+                          if card.identifier in expected}, expected)
         self.assertTrue(all(card.error is None for row in rows for card in row))
 
 

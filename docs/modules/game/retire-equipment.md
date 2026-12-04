@@ -116,6 +116,12 @@ module/storage/
 `FleetInfo.FleetInfo.Result` 和 `Record`，舰船包含
 `name、level、emotion、slot、occupied、review`；潜艇也保存自己的1–3号舰位。
 
+船坞扫描（`module/retire/dock_scan.py`）同样按后端能力选择拖动：支持持续按住的控制方式用
+`device.live_drag()` 边拖边取帧，`ADB` 等只支持整段滑动的后端走分段滑动，卡片行位置由
+`dock_card_grid.py` 从方框轮廓推导，星级与属性分别由 `dock_stars.py`（读卡面星标带，判定
+`stars/max_stars/full_star`）与 `dock_attributes.py`（读等级与技能条）识别，失败只标记该卡待复核，
+不影响整轮扫描；抓取与拼接逻辑在 `dock_capture.py`，与仓库共用 `scroll_capture` 的位移核验。
+
 `FleetInfo.FleetInfo.UpdateEmotion` 可在每次扫描前选择是否读取心情。关闭时跳过心情OCR，
 保留已有舰位的心情参考，缺少旧舰位参考时为 `null`，不参与被动恢复相位学习。
 开启时心情仅接受完整0–150整数，失败保留

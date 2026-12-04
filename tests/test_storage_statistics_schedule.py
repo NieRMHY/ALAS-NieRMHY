@@ -31,7 +31,8 @@ class StorageScheduleTests(unittest.TestCase):
         self.enterContext(patch('module.config.config.current_time', return_value=self.now))
         self.enterContext(patch.object(self.module.logger, 'info'))
         self.enterContext(patch.object(self.module.logger, 'hr'))
-        self.catalog = Mock(servers=['cn'], version='schedule')
+        # 目录 v2 默认连续取帧；调度用例只验证时间/落盘口径，显式固定分页路径。
+        self.catalog = Mock(servers=['cn'], version='schedule', full=False)
         self.catalog.snapshot_items.return_value = []
         self.enterContext(patch.object(self.module, 'StorageCatalog', return_value=self.catalog))
         self.enterContext(patch.object(self.module.server, 'server', 'cn'))

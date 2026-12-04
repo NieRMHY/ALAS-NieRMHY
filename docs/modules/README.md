@@ -23,6 +23,7 @@
 | [base/index.md](base/index.md) | ModuleBase、Button/Template、Timer/Filter |
 | [base/decorator-utils.md](base/decorator-utils.md) | 装饰器与工具函数 |
 | [device.md](device.md) | 设备层：模拟器连接、截图与控制方法 |
+| [device-scan-sessions.md](device-scan-sessions.md) | 连续触控会话、列表连续取帧与登录态检测 |
 | [ocr.md](ocr.md) | OCR 系统：模型、封装与基准 |
 | [ui.md](ui.md) | UI 导航：页面图、控件库、未知页面恢复 |
 | [handler.md](handler.md) | 处理器层：弹窗、登录、通用游戏处理 |

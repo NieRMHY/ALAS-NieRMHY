@@ -77,6 +77,27 @@ def grid_rows(pixels):
     return [y for y in range(phase, bottom, pitch) if top <= y and y + 185 <= 720]
 
 
+def top_dock_slots(pixels, bottom=720):
+    """在不足一屏的短船坞中，按固定网格检查哪些位置有 Lv 字样来确定实际有船的格子。"""
+    from module.retire.dock import CARD_GRIDS
+    from module.runtime.mind_level import dock_level_reader
+
+    reader = dock_level_reader()
+    _, start = CARD_GRIDS.origin
+    pitch = int(CARD_GRIDS.delta[1])
+    slots = {}
+    for y in range(int(start), bottom - 189, pitch):
+        columns = []
+        for col in range(7):
+            x = round(float(CARD_GRIDS.origin[0] + col * CARD_GRIDS.delta[0]))
+            glyphs, _, _ = reader.prepare(pixels[y:y + 32, x + 74:x + 138])
+            if glyphs:
+                columns.append(col)
+        if columns:
+            slots[y] = columns
+    return slots
+
+
 def parse_level(text):
     import re
     text = ''.join(text).strip()
@@ -195,24 +216,63 @@ def _fleet_label():
     return np.array(Image.open(Path(__file__).parents[2] / 'assets/ship/dock_fleet_label.png').convert('L'))
 
 
-def _fleet_number(binary, reader):
+@lru_cache(maxsize=4)
+def _fleet_reader(language):
+    """上传截图使用独立的区服模板，不改动调度器共享的资源状态。"""
+    from module.base.template import Template
+    from module.base.resource import Resource
+    from module.retire.scanner import FleetScanner
+    reader = FleetScanner()
+    reader.templates = {Template(file=Resource.parse_property(template.raw_file, language)): fleet
+                        for template, fleet in reader.templates.items()}
+    reader.language = language
+    return reader
+
+
+def _fleet_number(binary, reader, region=None):
     """比较全部编号模板；拒绝相近候选，避免首个过线模板抢先返回。"""
     scores = sorted((cv2.minMaxLoc(cv2.matchTemplate(binary, template.image, cv2.TM_CCOEFF_NORMED))[1], fleet)
                     for template, fleet in reader.templates.items())
     best, fleet = scores[-1]
     if best <= reader.TEMPLATE_SIMILARITY:
         return 0
-    return fleet if best - scores[-2][0] >= .05 else -1
+    if best - scores[-2][0] >= .05:
+        return fleet
+    if region is not None and {fleet, scores[-2][1]} == {5, 6}:
+        return _fleet_badge_5_or_6(region, getattr(reader, 'language', None))
+    return -1
+
+
+def _fleet_badge_5_or_6(region, language=None):
+    """国际服 5/6 号数字字形过近，仅在二者相持时用徽章底色区分。
+
+    实机 EN 船坞：5 号为橙色徽章（HSV 色相 12–13），6 号为红色徽章（色相 2–3）。
+    国服保持原有的拒绝逻辑；色相不集中时仍返回 -1 待核对。
+    """
+    import module.config.server as server
+    if (language or server.server) != 'en':
+        return -1
+    hsv = cv2.cvtColor(region, cv2.COLOR_RGB2HSV)
+    hue = hsv[..., 0][(hsv[..., 1] > 90) & (hsv[..., 2] > 120)]
+    if hue.size < 300:
+        return -1
+    orange = np.count_nonzero((hue >= 8) & (hue <= 18)) / hue.size
+    red = np.count_nonzero((hue <= 6) | (hue >= 175)) / hue.size
+    if orange >= .6 and red < .2:
+        return 5
+    if red >= .6 and orange < .2:
+        return 6
+    return -1
 
 
 def fleet_status(region, reader):
     """复用编号与文字模板；冲突保留未知，不凭卡框颜色判断。"""
     binary = reader.pre_process(region)
-    fleet = _fleet_number(binary, reader)
+    fleet = _fleet_number(binary, reader, region)
     # 透明蓝色徽标叠在立绘上时，绿通道会把背景连进数字；补读白字，
     # 仍使用原编号模板与相似度，不把蓝色背景或排序关系当作编队证据。
     white = cv2.threshold(region.min(axis=2), 205, 255, cv2.THRESH_BINARY)[1]
-    white_fleet = _fleet_number(cv2.merge([white, white, white]), reader)
+    white_fleet = _fleet_number(cv2.merge([white, white, white]), reader, region)
     if fleet < 0 or white_fleet < 0 or fleet > 0 and white_fleet > 0 and fleet != white_fleet:
         return -1
     if fleet or white_fleet:
@@ -300,7 +360,7 @@ def meta_frame(pixels, x, y):
     Lua 的 shipRarity2bgPrint 对 META 使用独立卡框。外沿位于普通卡面
     左侧空隙，避开舰种标志和立绘中的红色；精锐 META 仍可走名字匹配。
     """
-    red, green, blue = pixels[y + 25:y + 145, x - 9:x - 6].astype(np.int16).transpose(2, 0, 1)
+    red, green, blue = pixels[y + 25:y + 145, max(0, x - 9):x - 6].astype(np.int16).transpose(2, 0, 1)
     return bool(((red >= 70) & (red > green * 1.6) & (red > blue * 2)).mean() >= .1)
 
 
@@ -317,46 +377,59 @@ def aircraft_icon(pixels, x, y):
     return cv2.minMaxLoc(cv2.matchTemplate(white, _aircraft_icon(), cv2.TM_CCOEFF_NORMED))[1] >= .85
 
 
-def recognize_cards(image, source='', *, name_ocr=None, level_ocr=None, row_origins=None, identity=None):
-    """识别连续三行；自动扫描与上传共用相同网格、名单和等级校验。"""
+def recognize_cards(image, source='', *, name_ocr=None, level_ocr=None, row_origins=None, identity=None,
+                    card_layout=None, card_boxes=None, language=None):
+    """用物理卡框或原生截图网格读取舰船，复用名单与等级校验。"""
     from module.ocr.al_ocr import AlOcr, OcrSettings
     from module.retire.dock import CARD_GRIDS
     from module.runtime.mind_level import dock_level_reader
-    image = normalize_screenshot(image)
     settings = OcrSettings('onnx', 'cpu', False, 'standard')
     # 连续扫描不逐字图写盘；需要诊断时可显式传入保留调试图的识别器。
     name_ocr = name_ocr or AlOcr(name='ppocr_v6', settings=settings, save_debug_images=False)
     level_ocr = level_ocr or AlOcr(name='azur_lane', settings=settings, save_debug_images=False)
-    _, _, fleet_reader = _scanners()
+    fleet_reader = _fleet_reader(language) if language else _scanners()[2]
     level_reader = dock_level_reader()
-    pixels = np.array(image)
-    rows = list(row_origins) if row_origins is not None else grid_rows(pixels)
-    if not rows:
-        rows = detect_rows(image, name_ocr) or color_rows(pixels)
-    rows = _clusters([y for y in rows if 55 <= y and y + 185 <= 720], 20)
-    if not rows:
+    regions = []
+    if card_boxes is None:
+        image = normalize_screenshot(image)
+        pixels = np.array(image)
+        if card_layout is None:
+            rows = list(row_origins) if row_origins is not None else grid_rows(pixels)
+            if not rows:
+                rows = detect_rows(image, name_ocr) or color_rows(pixels)
+            rows = _clusters([y for y in rows if 55 <= y and y + 185 <= 720], 20)
+            card_layout = {y: range(7) for y in rows}
+        for y, columns in card_layout.items():
+            for col in columns:
+                x = round(float(CARD_GRIDS.origin[0] + col * CARD_GRIDS.delta[0]))
+                regions.append((x, y, col, (x - 10, y + 160, x + 142, y + 190),
+                                (x + 74, y, x + 138, y + 32)))
+    else:
+        pixels = image
+        for box in card_boxes:
+            level_area = box.level_area
+            regions.append((level_area[0] - 74, level_area[1], box.column, box.name_area, level_area))
+    if not regions:
         raise ValueError('未能定位船坞卡片，请上传加载完成、包含完整船名和等级的船坞截图')
     boxes, name_images, frame_rarities, fleets = [], [], [], []
     prepared = []
-    for y in rows:
-        for col in range(7):
-            x = round(float(CARD_GRIDS.origin[0] + col * CARD_GRIDS.delta[0]))
-            raw_level = pixels[y:y + 32, x + 74:x + 138]
-            masks = rarity_masks(pixels[y:y + 5, x:x + 138])
-            # 蓝色条件也包含紫色像素；先剔除已满足精锐条件的像素，
-            # 避免少量蓝色边缘使同一紫框从 SR 波动为 R。
-            masks['R'] &= ~masks['SR']
-            rarity = max(masks, key=lambda key: masks[key].sum())
-            frame_rarity = rarity if masks[rarity].mean() >= .3 else ''
+    for x, y, col, (nl, nt, nr, nb), (ll, lt, lr, lb) in regions:
+        masks = rarity_masks(pixels[y:y + 5, x:x + 138])
+        # 蓝色条件也包含紫色像素；先剔除已满足精锐条件的像素，
+        # 避免少量蓝色边缘使同一紫框从 SR 波动为 R。
+        masks['R'] &= ~masks['SR']
+        rarity = max(masks, key=lambda key: masks[key].sum())
+        frame_rarity = rarity if masks[rarity].mean() >= .3 else ''
+        if card_boxes is None and not frame_rarity:
             body = pixels[y + 35:y + 150, x:x + 138]
-            if not frame_rarity and cv2.cvtColor(body, cv2.COLOR_RGB2GRAY).std() < 20:
+            if cv2.cvtColor(body, cv2.COLOR_RGB2GRAY).std() < 20:
                 continue
-            boxes.append((x, y, col))
-            frame_rarities.append(frame_rarity)
-            name_images.append(pixels[y + 160:y + 190, x - 10:x + 142])
-            prepared.append(level_reader.prepare(raw_level))
-            region = pixels[y + 117:y + 162, x:x + 35]
-            fleets.append(fleet_status(region, fleet_reader))
+        boxes.append((x, y, col))
+        frame_rarities.append(frame_rarity)
+        name_images.append(pixels[nt:nb, nl:nr])
+        prepared.append(level_reader.prepare(pixels[lt:lb, ll:lr]))
+        region = pixels[y + 117:y + 162, x:x + 35]
+        fleets.append(fleet_status(region, fleet_reader))
     if not boxes:
         raise ValueError('船坞卡片为空或尚未加载')
     names = name_ocr.ocr_for_single_lines([_name_image(region) for region in name_images])
@@ -375,6 +448,7 @@ def recognize_cards(image, source='', *, name_ocr=None, level_ocr=None, row_orig
             values[index], level_notes[index] = level_vote([reads[position] for reads in digit_reads],
                                                      len(prepared[index][0]))
     cards = []
+    rows = sorted({y for _, y, _ in boxes})
     for index, (x, y, col) in enumerate(boxes):
         candidates = [str(names[index]).strip()]
         ellipsis = _has_name_ellipsis(name_images[index])
@@ -464,12 +538,25 @@ def recognize_cards(image, source='', *, name_ocr=None, level_ocr=None, row_orig
             info, name_note = match_names(candidates, frame_rarities[index], ellipsis=ellipsis)
         if info and is_meta and info.get('group') != 'META':
             info = None
+        portrait_note = ''
+        if identity is not None and not info:
+            from module.runtime.ship_portraits import crop_portrait
+            matched, match_note = identity.match(candidates, frame_rarities[index], ellipsis=ellipsis,
+                                                portrait=crop_portrait(pixels, x, y), **context)
+            if matched:
+                info, name_note = matched, match_note
+                portrait_note = match_note
         if identity is not None and not info and '同名同舰种' not in name_note:
             # 小字抗锯齿会丢失细笔画或粘连罗马后缀；只对失败读数做有界复读。
             # 两种笔画处理都独立确认同一群组后才采用，不替换任何特定舰名。
             kernel = np.ones((2, 2), np.uint8)
             for shift in (0, 1, -1, 2, -2, 3, -3, 4, -4):
-                region = pixels[y + 160 + shift:y + 190 + shift, x - 10:x + 142]
+                if card_boxes is None:
+                    region = pixels[y + 160 + shift:y + 190 + shift, x - 10:x + 142]
+                elif shift < 0:
+                    region = cv2.copyMakeBorder(name_images[index], -shift, 0, 0, 0, cv2.BORDER_REPLICATE)
+                else:
+                    region = name_images[index][shift:]
                 clean = cv2.resize(_name_image(region), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
                 rereads = name_ocr.ocr_for_single_lines([cv2.erode(clean, kernel), cv2.dilate(clean, kernel)])
                 proof = [match_names([text], frame_rarities[index], ellipsis=ellipsis)[0] for text in rereads]
@@ -498,7 +585,7 @@ def recognize_cards(image, source='', *, name_ocr=None, level_ocr=None, row_orig
             name = f'舰名未读到（第 {rows.index(y) + 1} 行第 {col + 1} 列）'
         # 持久来源描述已确认的身份状态；实际 OCR 原文放在卡位诊断中，
         # 不让同一身份的标点、形近字或复读路径改变正常清单的来源提示。
-        identity_note = f'船名经国服名单确认：{info["name"]}' if info else name_note
+        identity_note = portrait_note or (f'船名经国服名单确认：{info["name"]}' if info else name_note)
         notes = [note for note in (identity_note, level_note) if note]
         reliable = bool(value and not level_note)
         base_rarity = info.get('base_rarity', '') if info else ''

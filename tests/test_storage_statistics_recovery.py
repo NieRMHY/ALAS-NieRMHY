@@ -39,7 +39,8 @@ class StorageRecoveryTests(unittest.TestCase):
         self.task._storage_in_material = Mock(return_value=True)
         self.task.ui_goto_storage = Mock()
         self.task._storage_enter_material = Mock()
-        self.catalog = SimpleNamespace(servers=['cn'], version='test', verify=self.verify)
+        # 新目录契约要求 full 标志：夹具走分页扫描，明确声明非全目录。
+        self.catalog = SimpleNamespace(servers=['cn'], version='test', full=False, verify=self.verify)
         self.frames = 0
         self.read_positions = []
         self.device.position = 0.

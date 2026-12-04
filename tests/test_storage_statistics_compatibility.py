@@ -27,7 +27,11 @@ class OtherAccountTests(unittest.TestCase):
     def test_four_gifts_native_frame_reads_complete_thirty_without_new_templates(self):
         image = load_image(str(FIXTURES / 'other_account_four_gifts.png'))
         rows = recognize_rows(image, self.catalog, target_only=True)
-        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier],
+        # 目录 v2 会额外识别 Material_* 身份，这里只核对这份账号截图里的设计图。
+        plans = ('PrototypeGearPartsT5', 'GearDesignPlanGunT5', 'GearDesignPlanTorpedoT5',
+                 'GearDesignPlanAntiAirT5', 'GearDesignPlanPlaneT5', 'SecretDesignPlanT5')
+        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row
+                          if card.identifier in plans],
                          [('PrototypeGearPartsT5', 100), ('GearDesignPlanGunT5', 18),
                           ('GearDesignPlanTorpedoT5', 24), ('GearDesignPlanAntiAirT5', 17),
                           ('GearDesignPlanPlaneT5', 30), ('SecretDesignPlanT5', 5)])
@@ -37,7 +41,9 @@ class OtherAccountTests(unittest.TestCase):
     def test_no_gifts_rainbow_corner_does_not_hide_antiair_plan(self):
         image = load_image(str(FIXTURES / 'other_account_no_gifts.png'))
         rows = recognize_rows(image, self.catalog, target_only=True)
-        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row if card.identifier],
+        plans = ('GearDesignPlanGunT5', 'GearDesignPlanTorpedoT5', 'GearDesignPlanAntiAirT5', 'SecretDesignPlanT5')
+        self.assertEqual([(card.identifier, card.amount) for row in rows for card in row
+                          if card.identifier in plans],
                          [('GearDesignPlanGunT5', 3), ('GearDesignPlanTorpedoT5', 3),
                           ('GearDesignPlanAntiAirT5', 1), ('SecretDesignPlanT5', 3)])
 
@@ -117,6 +123,8 @@ class AccountTraversalTests(unittest.TestCase):
                 task._storage_enter_material = Mock()
                 task._storage_in_material = Mock(return_value=True)
                 task.handle_info_bar = Mock(return_value=False)
+                # 目录 v2 默认连续取帧，本用例验证分页拼接，显式固定分页路径。
+                task._supports_continuous_capture = Mock(return_value=False)
 
                 def frames(**kwargs):
                     for _ in range(100):
@@ -133,7 +141,9 @@ class AccountTraversalTests(unittest.TestCase):
                 scan.assert_called_once()
                 expected = {case['id']: case['amount'] + amounts.get(case['id'], 0) for case in original}
                 snapshot = latest_snapshot('compatibility_test', database=database)
-                self.assertEqual({item['id']: item['amount'] for item in snapshot['items']}, expected)
+                # 目录 v2 新增 Material_* 身份，只核对夹具原有物品的口径。
+                actual = {item['id']: item['amount'] for item in snapshot['items'] if item['id'] in expected}
+                self.assertEqual(actual, expected)
                 task.config.task_delay.assert_called_once_with(minute=7 * 1440)
 
 
