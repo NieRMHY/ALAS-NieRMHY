@@ -32,6 +32,37 @@ class StatisticsReadingTests(unittest.TestCase):
     def get_report(self, reader=report, category='opsi'):
         return reader(self.configs, 'inst', category, '2026-09', 7, 'month')
 
+    def test_single_storage_item_before_first_scan_never_returns_the_catalog(self):
+        from module.storage.statistics_recognition import StorageCatalog
+        catalog = StorageCatalog()
+        item = catalog.items[0]
+        icon = 'storage:templates/' + item['warehouse_template']
+        with patch('module.storage.statistics_recognition.StorageCatalog', return_value=catalog):
+            for key, expected in ((icon, [item['id']]), ('storage:missing', []), ('', [])):
+                with self.subTest(key=key):
+                    data = report(self.configs, 'inst', 'storage', None, 7, 'day', storage_item=key)
+                    self.assertEqual(len(data['tables'][0]['rows']), len(expected))
+                    self.assertEqual([series['key'] for series in data['series']], expected)
+                    self.assertTrue(all(not series['points'] for series in data['series']))
+
+    def test_single_legacy_item_history_survives_absence_from_latest_snapshot(self):
+        from module.statistics.storage_snapshot import save_snapshot
+        from module.storage.statistics_recognition import StorageCatalog
+        catalog = StorageCatalog()
+        catalog.full = False
+        catalog.items = [item for item in catalog.items if item.get('templates')][:2]
+        selected, other = catalog.items
+        icon = 'storage:' + selected['templates'][0].removeprefix('assets/stats/').removesuffix('.png')
+        with patch('module.storage.statistics_recognition.StorageCatalog', return_value=catalog):
+            for item, amount in ((selected, 7), (other, 42)):
+                save_snapshot('inst', 'cn', [dict(item, amount=amount)], started_at=datetime.now().isoformat(),
+                              pages=1, catalog_version=catalog.version, database=self.root / 'config/azurpilot.db')
+            data = report(self.configs, 'inst', 'storage', None, 7, 'day', storage_item=icon)
+        rows = data['tables'][0]['rows']
+        self.assertEqual([(row[0], row[3]) for row in rows], [(icon, None)])
+        self.assertEqual([series['key'] for series in data['series']], [selected['id']])
+        self.assertEqual([p['v'] for p in data['series'][0]['points']], [7])
+
     def test_report_read_has_no_write_side_effects(self):
         for category in ('opsi', 'action', 'ships'):
             with self.subTest(category=category):

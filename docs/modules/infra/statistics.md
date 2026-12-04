@@ -62,7 +62,9 @@ AzurPilot 在执行任务时天然经过大量战斗结算与资源画面。这�
 目录 `assets/stats/storage_items/catalog.json` 升级到 `version: 2`：除原有 25 个具名物品外，
 其余 1415 项材料以内容摘要身份 `Material_<hash>` 登记，并带中文名；旧语义 id 保留在 `aliases` 中，
 `merge_items()` / `merge_timeline()` 用别名把历史快照合并到新身份，旧库不需要重跑。
-`StorageCatalog.template_digest` 把清单、图标和数量字形一起算进快照版本，资源变动会让旧快照要求重扫。
+`StorageCatalog.version` 以清单、参与识别的模板和数量字形计算快照版本，版本不同时报表提示重新扫描。
+单品报表的 `storage_item` 传仓库图标标识，不传显示名或行号。首次扫描前只有所选物品的空历史；
+标识无匹配时表格和趋势均为空。旧快照漏掉某物品时，其当前数量保持未知，之前已确认的数量仍按 ID 和别名读取。
 
 `_scan_pass()` 先看 `_supports_continuous_capture(catalog)`：目录是 v2、设备不是
 `azurpilot_android`、且不走 HTTP 云手机时，用 `module/device/scroll_capture.py` 的

@@ -282,8 +282,12 @@ def _report(configs, instance: str, category: str, month: str, days: int, period
             result['notes'].append(f"最近完整扫描：{snapshot['finished_at']}；服务器：{snapshot['server']}；复核 {snapshot['pages']} 页。")
             if snapshot['catalog_version'] != catalog.version:
                 result['notes'].append('模板目录已更新，当前显示上次扫描结果，请重新运行仓库统计任务。')
-        if storage_item:
-            items = [item for item in items if icons.get(item['id']) == storage_item]
+        single_item = storage_item is not None
+        if single_item:
+            # 旧快照可能没有当前目录中的物品；当前数量未知不应抹掉之前的历史。
+            current = {item['id']: item for item in items}
+            items = [current.get(item['id'], dict(item, amount=None))
+                     for item in catalog.items if icons[item['id']] == storage_item]
         result['notes'].append('刷新只读取已有快照；未发现的物品显示“未发现”，不把无法确认的数量当成 0。')
         result['tables'] = [table('仓库物品', ['图标', '物品', '分类', '数量', '状态'],
             [[icons.get(item['id'], ''), item['name'], item['group'], item['amount'],
@@ -293,7 +297,7 @@ def _report(configs, instance: str, category: str, month: str, days: int, period
         if include_series:
             start, end = _trend_window(selected, now, period, days)
             item_ids = None
-            if storage_item:
+            if single_item:
                 selected_ids = {item['id'] for item in items}
                 item_ids = sorted(selected_ids | {alias for alias, target in catalog.aliases.items()
                                                   if target in selected_ids})
@@ -303,9 +307,9 @@ def _report(configs, instance: str, category: str, month: str, days: int, period
             if len(rows) > 50000:
                 rows = rows[-50000:]
                 result['notes'].append('记录超过 50,000 条，当前展示最近 50,000 条，请缩短时间范围查看细节。')
-            series_items = items if catalog.full and snapshot is not None else catalog.items
+            series_items = items if single_item or catalog.full else catalog.items
             result['series'] = [dict(series(rows, item['id'], item['name']), icon=icons.get(item['id'], ''))
-                                for item in series_items if storage_item or not catalog.full or item['id'] in catalog.tracked_ids
+                                for item in series_items if single_item or not catalog.full or item['id'] in catalog.tracked_ids
                                 or item.get('amount') is not None]
             result['notes'].append('趋势与原始记录只包含成功扫描中已确认的数量；未发现的物品不补为零。')
         return result
