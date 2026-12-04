@@ -21,3 +21,73 @@
 .fleet-ledger .file-button input { max-width: 16rem; }
 
 .fleet-ledger td input:not([type=checkbox]), .fleet-ledger td select { min-height: var(--table-heading-control, 36px); padding: 6px 8px; box-shadow: none; }
+
+/* Add by MHY, 移植 upstream_nanoda：角色卡视图、星级/好感徽标与批量操作。 */
+.ledger-view-toggle { display: inline-flex; gap: 4px; margin-left: auto; }
+.ledger-batch-delete { color: var(--theme-danger); }
+.fleet-ledger, .ledger-edit-modal { -webkit-user-select: none; user-select: none; }
+.fleet-ledger input, .fleet-ledger textarea { -webkit-user-select: text; user-select: text; }
+.ledger-table-wrap tr[data-virtual-spacer] { border: 0; }
+.fleet-ledger img { user-select: none; -webkit-user-drag: none; }
+.ledger-ship-card { min-width: 0; overflow: hidden; background: var(--theme-inset-bg); border-radius: var(--theme-radius-card); display: flex; flex-direction: column; }
+.ledger-ship-card.ledger-selected { outline: 2px solid var(--theme-focus); outline-offset: -2px; }
+.ledger-ship-card.ledger-modified { box-shadow: inset 0 -3px var(--theme-warning); }
+.ledger-ship-card.ledger-deleted > :not(.ledger-card-actions) { opacity: .5; }
+.ledger-card-art { position: relative; aspect-ratio: 184 / 224; overflow: hidden; isolation: isolate; }
+.ledger-card-background { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ledger-card-portrait { position: relative; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.ledger-card-nation { position: absolute; top: 8%; left: 12%; width: 100%; height: 92%; object-fit: contain; filter: brightness(0); opacity: .22; pointer-events: none; }
+.ledger-card-topline { position: absolute; inset: 8px 8px auto; display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+.ledger-card-topright { display: flex; align-items: start; gap: 6px; margin-left: auto; }
+.ledger-card-affinity { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .55)); }
+.ledger-card-affinity-icon { width: 34px; height: 34px; object-fit: contain; }
+.ledger-card-affinity-value { padding: 0 5px; border-radius: 999px; background: rgb(0 0 0 / .62); color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; font-variant-numeric: tabular-nums; }
+.ledger-card-rarity { width: auto; height: 40px; max-width: 72px; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .4)); }
+.ledger-card-art-footer { position: absolute; inset: auto 0 0; display: flex; align-items: end; justify-content: space-between; gap: 8px; padding: 24px 12px 8px; color: white; background: linear-gradient(transparent, rgb(0 0 0 / .72)); }
+.ledger-card-level { display: flex; align-items: baseline; gap: 4px; font-size: var(--fleet-font-metric, 24px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.ledger-card-level small { font-size: var(--fleet-font-note, 12px); }
+.ledger-card-form { flex-shrink: 0; width: 32px; height: 32px; object-fit: contain; }
+.ledger-card-form-en { width: 76px; max-width: calc(100% - 64px); height: 24px; }
+.ledger-card-body { position: relative; isolation: isolate; display: grid; gap: 8px; padding: 12px; }
+.ledger-card-watermark { position: absolute; top: 0; left: 24%; width: 84%; height: 116%; z-index: -1; object-fit: contain; object-position: right center; filter: brightness(0); opacity: .06; pointer-events: none; }
+.dark .ledger-card-watermark { filter: brightness(0) invert(1); }
+.fleet-ledger .ledger-card-body h3 { margin: 0; font-size: var(--fleet-font-heading, 15px); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger-card-identity { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--theme-muted); font-size: var(--fleet-font-note, 12px); }
+.ledger-card-identity img { flex-shrink: 0; object-fit: contain; }
+.ledger-card-identity span + span::before { content: '·'; margin-right: 4px; }
+.ledger-card-record { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: var(--fleet-font-note, 12px); }
+.ledger-card-record small { color: var(--theme-muted); font-variant-numeric: tabular-nums; }
+.ledger-card-review { color: var(--theme-warning); font-weight: 600; }
+.ledger-card-star { display: flex; align-items: center; gap: 6px; min-height: 18px; margin: 0; color: var(--theme-muted); font-size: var(--fleet-font-note, 12px); }
+.ledger-card-stars { display: inline-flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
+.ledger-star-icon { flex-shrink: 0; }
+.ledger-star-lit { fill: #f5c538; stroke: #8a5508; stroke-width: 1.5; filter: drop-shadow(0 1px 1px rgb(138 85 8 / .25)); }
+.dark .ledger-star-lit { fill: #ffe066; stroke: #7a4b06; }
+.ledger-star-dim { fill: #cbd5e1; stroke: #64748b; stroke-width: 1.4; }
+.dark .ledger-star-dim { fill: #2c3e50; stroke: #52687d; }
+.ledger-card-star-count { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ledger-card-star-count.is-full { color: #b47808; }
+.dark .ledger-card-star-count.is-full { color: #f6cf55; }
+.ledger-card-actions { display: flex; align-items: stretch; justify-content: center; margin-top: auto; }
+.ledger-card-actions .ledger-card-edit-button { flex: 1; min-width: 0; justify-content: center; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; border-radius: 0; border-top: 1px solid var(--theme-border); color: var(--theme-accent); }
+.ledger-detail-modal { max-width: min(560px, calc(100vw - 32px)); }
+.ledger-detail-modal section { display: grid; gap: 8px; border-top: 1px solid var(--theme-border); padding-top: 16px; }
+.ledger-detail-modal h3 { margin: 0; font-size: var(--fleet-font-heading, 15px); font-weight: 600; }
+.ledger-detail-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.ledger-detail-numbers.ledger-detail-metrics { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
+.ledger-detail-numbers dt, .ledger-detail-time { color: var(--theme-muted); font-size: var(--fleet-font-note, 12px); }
+.ledger-detail-numbers dt { overflow-wrap: anywhere; }
+.ledger-detail-numbers dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ledger-detail-skills { display: flex; flex-wrap: wrap; gap: 8px; padding-inline-start: 0; margin: 0; list-style: none; }
+.ledger-detail-skills li { border: 1px solid var(--theme-border); border-radius: var(--theme-radius-control); padding: 4px 8px; font-variant-numeric: tabular-nums; }
+.ledger-detail-time { margin: 0; }
+@media (max-width: 480px) {
+  .ledger-detail-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 480px) {
+  .ledger-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ledger-card-body { padding: 8px; }
+}
+@container (max-width: 260px) {
+  .ledger-card-grid { grid-template-columns: minmax(0, 1fr); }
+}

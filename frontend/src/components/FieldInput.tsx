@@ -6,6 +6,7 @@ import { Checkbox, PasswordInput, Select, useDraftInput } from './FormControls'
 import type { Value } from '../api/types'
 import { lazy, Suspense } from 'react'
 import { AutoTextarea } from './AutoTextarea'
+import { TaskPriorityEditor } from './TaskPriorityEditor'
 import { useApp } from '../app/context'
 
 const YamlEditor = lazy(() => import('./YamlEditor').then(module => ({default: module.YamlEditor})))
@@ -13,11 +14,11 @@ const YamlEditor = lazy(() => import('./YamlEditor').then(module => ({default: m
 const FilterEditor = lazy(() => import('./FilterEditor').then(module => ({default: module.FilterEditor})))
 
 interface Props {
-  id: string; value: Value; onChange: (value: Value) => void; type?: string
+  id: string; value: Value; defaultValue?: Value; onChange: (value: Value) => void; type?: string
   options?: Value[]; disabled?: boolean; label: string; mode?: string; translateOption?: (value: Value) => string
   preserveText?: boolean; invalid?: boolean; resubmitOnEdit?: boolean
 }
-export function FieldInput({id, value, onChange, type, options, disabled, label, mode, translateOption, preserveText, invalid, resubmitOnEdit}: Props) {
+export function FieldInput({id, value, defaultValue, onChange, type, options, disabled, label, mode, translateOption, preserveText, invalid, resubmitOnEdit}: Props) {
   const {ui} = useApp()
   const accessibility = {'aria-label': label, 'aria-invalid': invalid || undefined, 'aria-describedby': invalid ? `${id}-status` : undefined}
   // 只读时间沿用旧界面的原始文本，保留秒、小数秒和历史格式。
@@ -38,11 +39,23 @@ export function FieldInput({id, value, onChange, type, options, disabled, label,
       {options.map(option => <option value={JSON.stringify(option)} key={JSON.stringify(option)}>{translateOption?.(option) ?? String(option)}</option>)}
     </Select>
   }
+  // Add by MHY, 移植 upstream_nanoda：任务优先级用块状拖拽编辑器，默认顺序取自参数默认值。
+  if (type === 'task_priority') {
+    return <TaskPriorityEditor
+      id={id}
+      value={String(value ?? '')}
+      defaultValue={typeof defaultValue === 'string' ? defaultValue : undefined}
+      disabled={disabled}
+      label={label}
+      invalid={invalid}
+      onChange={onChange}
+    />
+  }
   // Add by MHY, 过滤器只按配置元数据判定：显式 mode/type，或参数名以 Filter/Priority/Order 结尾
   // （Alas 的过滤与优先级字段都这样命名）。不再按值里的 ">" 猜测，否则正文含箭头符号的普通文本字段
   // （命令、说明、聊天模板）也会被换成代码编辑器。
   const argName = id.slice(id.lastIndexOf('.') + 1)
-  const isFilter = mode === 'filter' || type === 'filter' || type === 'task_priority'
+  const isFilter = mode === 'filter' || type === 'filter'
     || /(?:filter|priority|order)$/i.test(argName)
   if (isFilter) return <Suspense fallback={<AutoTextarea id={id} value={String(value ?? '')} disabled={disabled} label={label} invalid={invalid} onChange={onChange}/>}><FilterEditor id={id} value={String(value ?? '')} disabled={disabled} label={label} invalid={invalid} onChange={onChange}/></Suspense>
   if (type === 'textarea') return <AutoTextarea id={id} value={String(value ?? '')} disabled={disabled} label={label} invalid={invalid} onChange={onChange}/>

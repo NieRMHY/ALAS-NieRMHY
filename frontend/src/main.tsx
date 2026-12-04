@@ -9,6 +9,7 @@ import { App } from './app/App'
 import { AppProvider } from './app/context'
 import { ThemeWallpaper } from './components/GlassMaterial'
 import { applyTheme, getThemePreference } from './app/theme'
+import { installImageLoading } from './app/image-loading'
 import { Overview } from './pages/Overview'
 import { TaskConfig } from './pages/TaskConfig'
 import { Statistics } from './pages/Statistics'
@@ -23,6 +24,7 @@ import { PluginProvider, PluginStyles } from './plugins/context'
 import { PluginPage } from './plugins/views'
 import { translateCurrentUi } from './i18n'
 import './plugins/styles.css'
+import './styles/image-loading.css'
 
 /* 顶层兜底与路由级兜底共用同一页：路由渲染出错时 React Router 会先接住，
    没有 errorElement 就落到它自带的崩溃页（带堆栈），所以两级都要挂上。 */
@@ -66,6 +68,8 @@ const router = createHashRouter([
 ])
 // 先读取偏好并加载当前主题，再挂载页面，避免简约首屏短暂请求壁纸或玻璃库。
 void applyTheme(getThemePreference()).then(() => {
+  // Add by MHY, 移植 upstream_nanoda：图片统一在加载完成后淡入，远端图与本地图行为一致。
+  installImageLoading(document.documentElement)
   createRoot(document.getElementById('root')!).render(<ErrorBoundary><AppProvider><PluginProvider><PluginStyles/><ThemeWallpaper/><RouterProvider router={router}/></PluginProvider></AppProvider></ErrorBoundary>)
 }).catch(() => {
   const root = document.getElementById('root')!

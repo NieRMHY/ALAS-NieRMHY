@@ -14,7 +14,7 @@ import './fleet-analysis.css'
 
 export function FleetAnalysis() {
   const {instance = ''} = useParams(), [params, setParams] = useSearchParams()
-  const {ui} = useApp(), connection = useConnection()
+  const {ui, instances} = useApp(), connection = useConnection()
   const [report, setReport] = useState<DockReport>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const writing = useRef(false), epoch = useRef(0), refresh = useRef<(() => Promise<void>) | undefined>(undefined)
   const [lastTab, setLastTab] = useFleetPreference<string>(instance, 'tab', 'data')
@@ -37,6 +37,14 @@ export function FleetAnalysis() {
     void load()
     return () => {active = false; refresh.current = undefined}
   }, [instance, connection])
+  // Add by MHY, 移植 upstream_nanoda：船坞扫描结束（running→其他状态）后自动重读一次，免手动刷新。
+  const runtime = instances.find(item => item.name === instance)
+  const scanning = runtime?.status === 'running' && ['DockScan', 'dock_scan'].includes(runtime.currentTask ?? '')
+  const runningScan = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (runningScan.current === instance && !scanning) void refresh.current?.()
+    runningScan.current = scanning ? instance : undefined
+  }, [instance, scanning])
   const onBusy = (value: boolean) => {epoch.current++; writing.current = value; setBusy(value)}
   const onReport = (value: DockReport) => {epoch.current++; setReport(value)}
   return <div className="mind-calculator fleet-analysis"><PageTitle title={ui('analysis.title')} actions={tab !== 'technology' && <button className="button secondary" disabled={busy || connection !== 'ready'} onClick={() => void refresh.current?.()}>{ui('mind.reload')}</button>}/>{error && <ErrorBox message={error}/>}

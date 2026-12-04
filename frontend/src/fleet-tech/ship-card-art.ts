@@ -1,0 +1,65 @@
+/**
+ * @fileoverview 舰船角色卡用到的图片地址：立绘走远端图库，稀有度/阵营/舰种/改造/未知立绘随包分发。
+ *
+ * Add by MHY, 移植 upstream_nanoda。
+ */
+
+import art from './ship-card-art.json'
+import {gameArtwork} from '../lib/game-artwork-url'
+import type {Language} from '../i18n'
+
+const portraits: Record<string, {base: string; retrofit?: string}> = art.portraits
+const nationalities: Record<string, string> = art.nationalities
+const types: Record<string, string> = art.types
+const backgrounds: Record<string, string> = {N: 'n', R: 'r', SR: 'sr', SSR: 'ssr', UR: 'ur', PR: 'ssr', DR: 'ur'}
+const asset = (path: string) => `${import.meta.env.BASE_URL}ship-cards/${path}`
+
+export const unknownShipPortrait = asset('unknown-ship.webp')
+
+export type ServerRegion = 'cn' | 'en' | 'jp' | 'tw'
+
+const affinityLabels: Record<ServerRegion, readonly [string, string, string, string, string, string]> = {
+  cn: ['失望', '陌生', '友好', '喜欢', '爱', '誓约'],
+  tw: ['失望', '陌生', '友好', '喜歡', '愛', '誓約'],
+  jp: ['失望', '知り合い', '友好', '好き', '愛', 'ケッコン'],
+  en: ['Disappoint', 'Stranger', 'Friendly', 'Crush', 'Love', 'Oath'],
+}
+
+function resolveRegion(region?: ServerRegion | null, language: Language = 'zh-CN'): ServerRegion {
+  if (region) return region
+  if (language === 'en-US') return 'en'
+  if (language === 'ja-JP') return 'jp'
+  if (language === 'zh-TW') return 'tw'
+  return 'cn'
+}
+
+/** 好感度图标：按数值分六档，META 与联动舰用各自的立绘。 */
+export function affinityArtwork(affinity: number | null | undefined, nationality?: number, region?: ServerRegion | null, language: Language = 'zh-CN') {
+  if (affinity == null) return undefined
+  const tier = (affinity <= 30 ? 1 : affinity <= 60 ? 2 : affinity <= 80 ? 3 : affinity <= 89 ? 4 : affinity <= 100 ? 5 : 6) as 1 | 2 | 3 | 4 | 5 | 6
+  const variant = nationality === 97 ? '-meta' : nationality === 107 ? '-imas' : ''
+  const server = resolveRegion(region, language)
+  return {
+    src: asset(`intimacy/${server}/intimacy-${tier}${variant}.webp`),
+    label: affinityLabels[server][tier - 1]!,
+    value: affinity,
+  }
+}
+
+/** 角色卡的全部图片；没有立绘的舰船回退到包内未知立绘。 */
+export function shipCardArtwork(group: number | null | undefined, retrofit: boolean, rarity: string, nationality?: number, type?: number, language: Language = 'zh-CN') {
+  const portrait = group == null ? undefined : portraits[String(group)]
+  const english = language === 'en-US'
+  const tier = backgrounds[rarity] == null ? 'n' : rarity.toLowerCase()
+  // 立绘只在显式配置了自建图库时才请求；默认用随包未知立绘，保持离线。
+  const remotePortrait = portrait ? gameArtwork(`ships/${retrofit && portrait.retrofit ? portrait.retrofit : portrait.base}`) : undefined
+  return {
+    portrait: remotePortrait ?? unknownShipPortrait,
+    retrofit: retrofit ? asset(`retrofit/${english ? 'en/' : ''}${tier}-retrofit.webp`) : undefined,
+    background: asset(`rarity/${backgrounds[rarity] ?? 'n'}-background.webp`),
+    rarity: backgrounds[rarity] == null ? undefined : asset(`rarity/${english ? '' : 'cn/'}${tier}-emblem.webp`),
+    rarityLabel: english ? ({SR: 'E', SSR: 'SR', PR: 'PRY'}[rarity] ?? rarity) : rarity,
+    nationality: asset(`nationality/${nationalities[String(nationality)] ?? (nationality != null && nationality >= 100 ? 'collaboration' : 'universal')}.webp`),
+    type: type == null || !types[String(type)] ? undefined : asset(`type/${types[String(type)]}.webp`),
+  }
+}

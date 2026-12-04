@@ -10,6 +10,8 @@ import {mindZhCN, mindZhTW, mindEnUS, mindJaJP} from './mind/i18n'
 
 import { developerEnUS, developerJaJP, developerZhCN, developerZhTW } from './i18n.dev'
 import {resourceZhCN, resourceZhTW, resourceEnUS, resourceJaJP} from './i18n.resources'
+import {warehouseZhCN, warehouseZhTW, warehouseEnUS, warehouseJaJP} from './i18n.warehouse'
+import {priorityZhCN, priorityZhTW, priorityEnUS, priorityJaJP} from './task-priority-i18n'
 
 // Modify by MHY, 移除喵语（MIAO）中文语言包（nanoda 傲娇风格）
 export type Language = 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP'
@@ -24,6 +26,8 @@ export const languages: Record<Language, string> = {
 
 const zhCN = {
   ...resourceZhCN,
+  ...warehouseZhCN,
+  ...priorityZhCN,
   ...analysisZhCN,
   ...mindZhCN,
   ...fleetTechZhCN,
@@ -612,6 +616,8 @@ export type UiTranslator = (key: UiKey, params?: TranslationParams) => string
 
 const enUS: Record<UiKey, string> = {
   ...resourceEnUS,
+  ...warehouseEnUS,
+  ...priorityEnUS,
   ...analysisEnUS,
   ...mindEnUS,
   ...fleetTechEnUS,
@@ -774,6 +780,8 @@ const enUS: Record<UiKey, string> = {
 
 const jaJP: Record<UiKey, string> = {
   ...resourceJaJP,
+  ...warehouseJaJP,
+  ...priorityJaJP,
   ...analysisJaJP,
   ...mindJaJP,
   ...fleetTechJaJP,
@@ -997,6 +1005,8 @@ const jaJP: Record<UiKey, string> = {
 
 const zhTW: Record<UiKey, string> = {
   ...resourceZhTW,
+  ...warehouseZhTW,
+  ...priorityZhTW,
   ...analysisZhTW,
   ...mindZhTW,
   ...fleetTechZhTW,

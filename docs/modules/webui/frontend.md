@@ -64,8 +64,10 @@ frontend/README.md 与 frontend/API.md 已经是本前端的详细文档：前�
 - WebSocket 双通道连接管理：按方法把读写请求分发到 control/data 两条连接，各自认证、心跳、超时与重连；大消息分帧发送与重组（`src/api/socket.ts`、`src/api/client.ts`）
 - 插件运行时：插件管理页、iframe 沙箱、导航/总览/调度槽位、主题样式注入与插件数据通道（`src/plugins/`）
 - 配置表单展示与保存：字段保存队列、草稿恢复、重试与数值校验（`src/config/EditQueue.ts`）
-- 任务优先级字段的拖动排序与解析：`src/app/taskPriority.ts`（纯函数：解析/合并/移动）+ `src/components/TaskPriorityField.tsx`（拖拽交互），写入 `Scheduler_Scheduler_Tasks`，提交值用 `
-> ` 分隔（注释行与全角箭头已兼容归一）
+- 任务优先级字段的块状拖拽排序与解析：`src/config/taskPriority.ts`（纯函数：解析/合并/移动）+ `src/components/TaskPriorityEditor.tsx`（拖拽、键盘抓取、序号跳转、搜索与文本模式），写入 `Scheduler_Scheduler_Tasks`，提交值用 `
+> ` 分隔（注释行与全角箭头已兼容归一）；词条在 `src/task-priority-i18n.ts`
+- 仓库物品视图：`src/components/StorageInventory.tsx` 把 `statistics.report` 的「仓库物品」表渲染成卡片/列表，详情弹窗用 `StorageItemHistory.tsx` 按 `storage_item` 读取单品库存历史；物品分类词条在 `src/i18n.warehouse.ts`
+- 大列表虚拟滚动：`src/pages/FleetVirtualViews.tsx`（列表、卡片网格、表格主体）+ `src/fleet-tech/use-fleet-virtualizer.ts`，少于 `VIRTUAL_LIST_MIN_ITEMS`（40）条时不启用
 - 主题、语言等浏览器侧偏好的保存与应用（localStorage）；背景记录与图库文件存服务端，见 `module/api/background_service.py`
 - 日志面板在数据进入 React state 前只保留最近 1000 条，作为后端环形缓冲之外的独立防线，避免异常历史 payload 在 WebView2 中生成超大 DOM
 - 独立 mock 服务（`mock/`），无需 Python、ADB 或模拟器即可开发验证前端交互
@@ -83,10 +85,12 @@ frontend/README.md 与 frontend/API.md 已经是本前端的详细文档：前�
 frontend/
 ├── src/main.tsx              # 应用入口：hash 路由表、错误兜底、先加载主题再挂载
 ├── src/api/                  # socket.ts 单通道传输；client.ts 双通道分发；generated.ts 与 contract.json 为生成产物
-├── src/app/                  # 布局、主题系统（theme.ts 按需加载）、连接上下文、任务优先级解析（taskPriority.ts）、各类偏好
-├── src/pages/                # 页面：Home / Overview / TaskConfig / Statistics / Settings / Updater 等
-├── src/components/           # 可复用组件：FormControls、LogPanel、StatisticsChart、TaskPriorityField（任务优先级拖动排序）、实例切换等
-├── src/config/               # EditQueue 跨页面字段保存队列、草稿恢复、输入校验
+├── src/app/                  # 布局、主题系统（theme.ts 按需加载）、连接上下文、图片淡入（image-loading.ts）、各类偏好
+├── src/pages/                # 页面：Home / Overview / TaskConfig / Statistics / Settings / Updater 等；FleetVirtualViews（虚拟滚动）、FleetShipCard/FleetShipDetails（角色卡）
+├── src/components/           # 可复用组件：FormControls、LogPanel、StatisticsChart、TaskPriorityEditor（优先级块状排序）、StorageInventory（仓库物品）、RemoteImage 等
+├── src/config/               # EditQueue 跨页面字段保存队列、草稿恢复、输入校验、任务优先级纯函数（taskPriority.ts）
+├── src/lib/                  # 可选自建图库索引（game-artwork.ts、storage-art.json、equipment-art.json）
+├── src/fleet-tech/           # 舰队科技目录、筛选、偏好、舰船卡片图与舰名、备用副本、虚拟滚动 hook
 ├── src/plugins/              # 插件上下文、iframe 沙箱、页面/导航/调度槽位与插件样式
 ├── src/styles/               # 设计变量与界面样式（apple / forms / compact / minimal 等 css）
 ├── src/i18n.ts               # 控制台固定文案（四种语言），独立于游戏翻译 module/config/i18n
@@ -148,6 +152,11 @@ Socket 地址始终由 `new URL('api/v1/ws', document.baseURI)` 生成，并按�
 
 - **生成产物红线**：`src/api/generated.ts` 与 `src/api/contract.json` 由 `uv run python -m dev_tools.export_api_schema` 生成，禁止手改；CI 会重新生成并用 `git diff --exit-code` 校验。新增 API 方法的顺序：先定义后端参数模型与路由，再运行生成器，然后更新 `src/api/types.ts` 响应类型与对应测试；不得通过方法名反射任意 Python 属性。带 `data_channel=True` 的后端方法会同时写入 `dataMethods`，双通道客户端据此把读取分发到数据连接；插件方法 `plugins.access/list/storage.*` 也由同一生成器输出，不要手写契约。
 - **前端 UI 栈以本仓库实现为准**（Add by MHY, 合并 upstream_nanoda 时适用）：主题家族（浅色/深色/旧版浅色/旧版深色/简约/紧凑 + 材质轴）、背景、日志与页面外壳都是本地定制，依赖只用 [package.json](../../../frontend/package.json) 里的 CodeMirror、ECharts、motion、liquid-glass-react 等；上游的 Tailwind + shadcn 重写版不采用，冲突时按本地实现解析，不要整片取上游覆盖主题、外壳与样式。远程访问页沿用本仓库的 SSH 隧道界面，不引入上游的公网直连/P2P/Cloudflare 入口；公告、茗交所（MMEX）、LLM 日报与错误分析、配对码页面保持移除状态，mock 也不再提供 `announcement.get` 之类的已删接口。
+- **图片默认离线**（Add by MHY, 合并 upstream_nanoda 时适用）：立绘与道具大图只在构建时显式配置 `VITE_GAME_ARTWORK_BASE_URL`（自建图库）后才请求；默认只用后端模板图（`/storage-items/`、`/research-items/`、`/opsi-items/`）与随包 `public/ship-cards`（稀有度、阵营、舰种、改造、好感与未知立绘）。代码不拼第三方域名、不做备用域名探测，`StatisticsTable.icons.test.ts` 断言默认不产生 http 地址；模板图缺失时界面显示包裹/未知立绘占位。
+- **任务优先级字段一律走块状编辑器**：`type === 'task_priority'` 在 `FieldInput` 里先于过滤器判定分支处理，交给 `TaskPriorityEditor`；默认顺序取 `field.value`，提交值仍是 `\n> ` 分隔文本，保存队列、校验与回滚语义不变，文本模式保留原始写法。
+- **仓库页取数与其他分类不同**：`storage` 分类请求 `include_series: false`（当前库存与时间窗口无关），统计页只渲染汇总卡与库存卡；单品历史在弹窗里用 `storage_item` 只读该物品。图标列 `storage:templates/<模板>` 默认走本地模板图，配置了自建图库才改用远端大图并把模板图留作 `fallbackSrc`。
+- **舰队账本以表格为唯一写入面**：角色卡只读浏览，卡片上的「编辑」切回表格并定位该舰船（`?ship=<id>`）；详情弹窗只展示扫描到的字段，缺失一率显示「未读取」，不用稀有度规则补猜数值。批量「选中备用副本」「删除选中记录」与单条删除同一套草稿，保存前不写库。
+- **虚拟滚动阈值 40 条**：`FleetVirtualViews` 只在列表 ≥40 条时启用；统计表格默认每页 25 行、任务计划通常不足 40 条，本轮没有把统计表、任务计划、实例标签、插件列表、提交历史接进虚拟滚动，避免与本地 FLIP 动画、横向标签贴边与表格自动列宽互相打架。调大每页行数或实例数量时先复核 DOM 规模。
 - **插件主题按本地槽位实现**：`src/plugins/` 只消费 `pages`/`panels`/`navigationView`/`overviewView`/`scheduler`/`styles`/`replaceSchedulerStyles`/`icons`；`theme.navigation` 停靠位置与 `theme.overview` 块顺序未实现，不要为了插件把外壳改成多布局模型。`PluginThemeViews` 的导航 items 必须来自本地真实路由，禁止恢复 stock 侧栏入口。插件 `global` 样式可以覆盖本地主题变量，但不能替代或删除 `public/theme.css`、本地主题家族和材质轴。
 - **旧版两列总览里的插件面板必须跨两列**：`.instance-page-grid` 在 ≥951px 是「左栏调度 + 右列资源/日志」的定高网格，`PluginPanels` 是它的第三个流内子项，留在自动流里会掉进 16–20rem 的左列并被 `main` 的 `overflow:hidden` 裁掉。`legacy.css` 用 `:has(> .apu-panels)` 把它放到第二行整行跨列，行高按内容但封顶 `min(38dvh, 26rem)`、超出部分在面板区自己滚；没有插件时这一行不存在，两列布局保持原样。
 - **e2e 的 WebSocket 路由要带查询串**：双通道连接地址含 `?channel=control|data`，`page.routeWebSocket` 用 `**/api/v1/ws*`；只写 `**/api/v1/ws` 会漏接连接，导致测试挂起。直接 `new WebSocket(...)` 的夹具可不带 channel，后端会按单连接处理。
@@ -169,6 +178,12 @@ Socket 地址始终由 `new URL('api/v1/ws', document.baseURI)` 生成，并按�
 - `useSchedulerControls` 的同步防重入与过期实例结果拦截：同帧连点不会重复发启停请求，实例切换后返回的旧响应会被丢弃。
 - 插件调度卡片的 `data-apu-part`、`replaceSchedulerStyles` 与图标替换；插件导航不包含 stock 侧栏入口。
 - 生成契约中的 `plugins.*` 与 `dataMethods`；e2e 的 WebSocket 路由匹配补上 `?channel=` 查询串。
+- 仓库物品卡片/列表视图与单品库存历史（`StorageInventory.tsx`、`StorageItemHistory.tsx`、`i18n.warehouse.ts`）：按 `statistics.report` 的「仓库物品」表渲染，分类与库存筛选沿用舰船的筛选行；单品历史依赖后端的 `storage_item` 参数。
+- 舰队账本角色卡视图（`FleetShipCard.tsx`、`FleetShipDetails.tsx`、`fleet-tech/ship-card-art.ts`、`spares.ts`）：星级按扫描数量点亮、缺失时按稀有度推断满星；好感度按阵营与实例地区取图标；批量「选中备用副本」与「删除选中记录」只改底账。
+- 任务优先级块状拖拽编辑器（`config/taskPriority.ts`、`TaskPriorityEditor.tsx`、`task-priority-i18n.ts`）：指针拖拽、键盘抓取、序号跳转、搜索、置顶/置底与文本模式，四语词条齐全。
+- 远端图片加载状态与全站图片淡入（`RemoteImage.tsx`、`use-visible-image.ts`、`app/image-loading.ts`）：只请求调用方传入的地址与显式 `fallbackSrc`，不自行拼备用域名。
+- 船坞详情扫描选项（`ScanUpdate.tsx` 的「扫描基础属性」「扫描技能等级」「覆盖扫描」）与扫描结束后自动重读（`FleetAnalysis.tsx`）、导出船坞 JSON 时的另存为窗口。
+- `@tanstack/react-virtual` 作为本地依赖引入（`package.json` / `package-lock.json`），只服务 `FleetVirtualViews`，不属于上游 Tailwind 体系。
 
 **未接纳（保留本地实现）**
 
@@ -177,6 +192,10 @@ Socket 地址始终由 `new URL('api/v1/ws', document.baseURI)` 生成，并按�
 - 上游启动器 WebSocket 票据（`auth.launcher`）与桌面启动器协议：本树后端只有本地启动器通道，未导出该方法。
 - 上游公告、茗交所（MMEX）、LLM、配对、Cloudflare/公网直连相关页面与入口：本树保持删除，也没有用插件系统变相恢复。
 - 上游的品牌图标/ProjectLogo 与 Clarity 遥测：本树继续使用 ALAS 品牌与本地图标，`index.html` 不含 Clarity。
+- 上游默认把立绘与道具大图指向 `image.nanoda.work` / `image.azurpilot.com` 并互为备用：本树改为离线默认（后端模板图 + 随包小图 + 未知立绘占位），只有显式配置 `VITE_GAME_ARTWORK_BASE_URL` 才请求自建图库，且不隐式兜底到任何第三方域名。
+- 上游把统计明细表、资源收支表、任务计划、实例标签、插件列表与提交历史全部接进虚拟滚动：本树这几处保留原有分页/FLIP 动画/横向标签贴边实现（阈值 40 条、默认每页 25 行时无实际收益），只给舰队账本与仓库物品启用 `FleetVirtualViews`。
+- 上游的 Nekomimi 界面语言（`i18n.neko.ts`）与对应词条：本树保持四种语言，未引入。
+- 上游舰队账本的编辑弹窗（`ledger-edit-modal`）与船坞底账卡片一体化编辑：本树保留原地编辑的表格作为唯一写入面，卡片视图只读，避免两套写入与校验路径。
 
 ## 19. 调试方法
 

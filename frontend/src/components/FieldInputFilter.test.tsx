@@ -50,11 +50,13 @@ describe('过滤器字段识别', () => {
     expect([...container.querySelectorAll('.cm-line')].length).toBe(2)
   })
 
-  it('task_priority 类型的优先级字段同样使用高亮编辑器', async () => {
+  // Modify by MHY, 移植 upstream_nanoda：task_priority 改用块状拖拽编辑器，不再落到过滤器编辑器。
+  it('task_priority 类型使用优先级块状编辑器，而不是过滤器编辑器', async () => {
     const {container} = renderField(<FieldInput id="OpsiScheduling.OpsiScheduling.TaskPriorityAdjustment" type="task_priority" label="优先级调整" value="OpsiStronghold > OpsiObscure" onChange={vi.fn()}/>)
 
-    await waitFor(() => expect(container.querySelector('.filter-editor')).not.toBeNull())
-    expect((container.querySelector('.cm-content') as HTMLElement).getAttribute('contenteditable')).toBe('true')
+    await waitFor(() => expect(container.querySelector('.task-priority-editor')).not.toBeNull())
+    expect(container.querySelector('.filter-editor')).toBeNull()
+    expect(container.querySelector('.task-priority-name')?.textContent).toBe('OpsiStronghold')
   })
 
   it('参数名只是以 Filter 开头时不误判为过滤器字段', () => {

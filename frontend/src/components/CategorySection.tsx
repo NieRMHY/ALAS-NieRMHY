@@ -31,6 +31,11 @@ export function CategorySection({params, revision, onState, render}: {
   render: (data: StatisticsReport | undefined, error: string, page: StatisticsCategory) => ReactNode
 }) {
   const {instance, category, days, month, period, researchSeries, lootTask, includeSeries} = params
+  // Add by MHY, 移植 upstream_nanoda：当前库存与历史窗口无关，切换日期不应重新取库存。
+  const inventoryOnly = category === 'storage' && !includeSeries
+  const queryDays = inventoryOnly ? 7 : days
+  const queryMonth = inventoryOnly ? '' : month
+  const queryPeriod = inventoryOnly ? 'day' : period
   const researchScope = researchSeries === 'consumable' ? researchSeries : 'series'
   const connection = useConnection()
   const {language} = useApp()
@@ -38,12 +43,12 @@ export function CategorySection({params, revision, onState, render}: {
   const [error, setError] = useState('')
 
   const request = useCallback(() => api.request('statistics.report', {
-    instance, category, days, month, period,
+    instance, category, days: queryDays, month: queryMonth || null, period: queryPeriod,
     series: researchScope === 'series' ? Number(researchSeries) : 0,
     scope: researchScope,
     task: lootTask || null,
     include_series: includeSeries,
-  }), [instance, category, days, month, period, researchScope, researchSeries, lootTask, includeSeries])
+  }), [instance, category, queryDays, queryMonth, queryPeriod, researchScope, researchSeries, lootTask, includeSeries])
 
   useEffect(() => {
     if (connection !== 'ready') return

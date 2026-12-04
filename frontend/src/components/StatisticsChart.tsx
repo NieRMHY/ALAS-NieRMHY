@@ -73,7 +73,7 @@ function getChartIcon(series: StatSeries): string | undefined {
 
 /** 图表主体。紧凑主题把标题行与「放大查看」上提到页面工具栏（`heading=false`），
     并把报表附带的表格并进同一面板，避免同一页出现两个顶层区域。 */
-export function StatisticsChart({series, heading = true, expanded = false, onToggleExpanded, title, initialMode, category = 'resources', foldControl, plotFoldControl, compact = false, compactControl, showPicker = true, pickerControl, pickerMuted = false, stackedRise = false, stackedControl, zeroBase = false, zeroBaseControl, filtered = [], onToggleFilter}: {
+export function StatisticsChart({series, heading = true, expanded = false, onToggleExpanded, title, titleText, showSummary = true, initialMode, category = 'resources', foldControl, plotFoldControl, compact = false, compactControl, showPicker = true, pickerControl, pickerMuted = false, stackedRise = false, stackedControl, zeroBase = false, zeroBaseControl, filtered = [], onToggleFilter}: {
   series: StatSeries[]
   heading?: boolean
   foldControl?: ReactNode
@@ -101,9 +101,14 @@ export function StatisticsChart({series, heading = true, expanded = false, onTog
   /** 点表头卡片切换该资源的曲线显示。 */
   onToggleFilter?: (key: string) => void
   expanded?: boolean
-  onToggleExpanded: () => void
+  /** 缺省时不显示「放大查看」：详情弹窗里的图不需要再放大。 */
+  onToggleExpanded?: () => void
   /* 放大视图用分区名字当标题：此时整页工具栏（含分区切换）已被面板盖住。 */
   title?: string
+  /* 非放大状态的标题覆盖，用于单品库存等独立图表。 */
+  titleText?: string
+  /** 详情弹窗已有物品概览时，省略重复的指标摘要。 */
+  showSummary?: boolean
   initialMode?: ChartMode
   category?: string
 }) {
@@ -150,7 +155,7 @@ export function StatisticsChart({series, heading = true, expanded = false, onTog
 
   useEffect(() => {
     if (!expanded) return
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onToggleExpanded() }
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onToggleExpanded?.() }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [expanded, onToggleExpanded])
@@ -486,8 +491,8 @@ export function StatisticsChart({series, heading = true, expanded = false, onTog
     <section className={`panel statistics-chart ${expanded ? 'chart-expanded' : ''}`}>
       {/* 紧凑主题把标题提到页面工具栏；放大视图盖住工具栏，此时必须把标题行放回来。 */}
       {(heading || expanded) && <div className="panel-heading">
-        <h2>{expanded && title ? title : headingLabel}</h2>
-        <div className="stat-card-actions">{foldControl}<button className="text-button" onClick={onToggleExpanded}>{expanded ? ui('stats.collapseChart') : ui('stats.expandChart')}</button></div>
+        <h2>{expanded && title ? title : titleText ?? headingLabel}</h2>
+        <div className="stat-card-actions">{foldControl}{onToggleExpanded && <button className="text-button" onClick={onToggleExpanded}>{expanded ? ui('stats.collapseChart') : ui('stats.expandChart')}</button>}</div>
       </div>}
 
       {showPicker ? <div className={`statistics-metrics-container${pickerMuted ? ' is-picker-muted' : ''}`}>
@@ -537,7 +542,7 @@ export function StatisticsChart({series, heading = true, expanded = false, onTog
 
       {hasPoints ? (
         <>
-          {isSingle ? (
+          {showSummary && (isSingle ? (
             <div className="stat-metrics">
               {[[ui('stats.latest'), single.latest], [ui('stats.change'), single.change], [ui('stats.maximum'), single.maximum], [ui('stats.minimum'), single.minimum], [ui('stats.rawCount'), single.points.length]].map(([label, value]) => (
                 <div key={String(label)}><span>{label}</span><strong>{Number(value).toLocaleString(undefined, {maximumFractionDigits: 2})}</strong></div>
@@ -594,7 +599,7 @@ export function StatisticsChart({series, heading = true, expanded = false, onTog
                 )
               })}
             </div>
-          )}
+          ))}
 
           <div className="statistics-chart-plot">{plotFoldControl}<div ref={element} className="chart-canvas" role="img" aria-label={ui('stats.chartAria', {label: shownData.map(item => item.series.label).join(', ')})}/></div>
           {controls}

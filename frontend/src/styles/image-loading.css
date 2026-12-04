@@ -1,0 +1,2 @@
+/* 图片统一走共享动效令牌淡入；命中缓存的图片由加载器补一次。Add by MHY, 移植 upstream_nanoda。 */
+img[data-image-state=loading] { opacity: 0; }

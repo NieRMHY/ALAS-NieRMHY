@@ -51,6 +51,7 @@ import { ActionGroup, ErrorBox, Loading, PageTitle } from '../components/ui'
 import { SegmentedControl } from '../components/SegmentedControl'
 import { resolveIcon, resourceIcons, StatisticsTable, TEMPLATE_PREFIXES } from '../components/StatisticsTable'
 import { CategorySection } from '../components/CategorySection'
+import { StorageInventory } from '../components/StorageInventory'
 import { PageChainSlots } from '../components/PageChainSlots'
 import { StatisticsEditConsole } from '../components/StatisticsEditConsole'
 import { buildSeriesView, downloadCsv } from '../components/statisticsData'
@@ -324,7 +325,10 @@ export function Statistics() {
     const chartKey = cardKey(page, 'chart')
     const plotKey = cardKey(page, 'chart:plot')
     const rawKey = cardKey(page, 'raw')
-    const cardKeys = report ? [...(report.metrics.length ? [metricsKey] : []), ...(report.series.length ? [chartKey, rawKey] : []), ...tableKeys] : []
+    // Add by MHY, 移植 upstream_nanoda：仓库页只有汇总与库存网格，不请求也不画趋势曲线。
+    const cardKeys = report ? page === 'storage'
+      ? [...(report.metrics.length ? [metricsKey] : []), ...tableKeys]
+      : [...(report.metrics.length ? [metricsKey] : []), ...(report.series.length ? [chartKey, rawKey] : []), ...tableKeys] : []
     /* 默认连成一条，还原原版行为：图表与其原始记录表始终相连，紧凑外壳下其余表格也相连。 */
     const defaultChains = report?.series.length ? [[chartKey, rawKey, ...(condensed ? tableKeys : [])]] : []
     return {metricsKey, chartKey, plotKey, rawKey, tableKeys, cardKeys, defaultChains}
@@ -558,7 +562,9 @@ export function Statistics() {
         ? <Suspense fallback={<Loading/>}><StatisticsChart key={page} category={page} compact={isChartCompact(layout, page)} compactControl={editMode ? <button type="button" className="text-button statistics-compact-toggle" aria-pressed={isChartCompact(layout, page)} aria-label={isChartCompact(layout, page) ? ui('stats.cardMode') : ui('stats.compactHeader')} title={isChartCompact(layout, page) ? ui('stats.cardMode') : ui('stats.compactHeader')} onClick={() => applyLayout(setChartCompact(layout, page, !isChartCompact(layout, page)))}>{isChartCompact(layout, page) ? ui('stats.cardMode') : ui('stats.compactHeader')}</button> : undefined} showPicker={Boolean(editMode) || !isPickerHidden(layout, page)} pickerMuted={isPickerHidden(layout, page)} stackedRise={isStackedRise(layout, page)} stackedControl={editMode ? <button type="button" className="text-button statistics-stacked-rise" aria-pressed={isStackedRise(layout, page)} aria-label={isStackedRise(layout, page) ? ui('stats.plainColor') : ui('stats.stackedRise')} title={isStackedRise(layout, page) ? ui('stats.plainColor') : ui('stats.stackedRise')} onClick={() => applyLayout(setStackedRise(layout, page, !isStackedRise(layout, page)))}>{isStackedRise(layout, page) ? ui('stats.plainColor') : ui('stats.stackedRise')}</button> : undefined} pickerControl={editMode ? <button type="button" className="text-button statistics-picker-toggle" aria-pressed={isPickerHidden(layout, page)} aria-label={isPickerHidden(layout, page) ? ui('stats.showPicker') : ui('stats.hidePicker')} title={isPickerHidden(layout, page) ? ui('stats.showPicker') : ui('stats.hidePicker')} onClick={() => applyLayout(setPickerHidden(layout, page, !isPickerHidden(layout, page)))}>{isPickerHidden(layout, page) ? ui('stats.showPicker') : ui('stats.hidePicker')}</button> : undefined} zeroBase={zeroBase} zeroBaseControl={editMode ? <button type="button" className="text-button statistics-zero-base" aria-pressed={zeroBase} aria-label={zeroBase ? ui('stats.axisAuto') : ui('stats.zeroBase')} title={zeroBase ? ui('stats.axisAuto') : ui('stats.zeroBase')} onClick={() => setZeroBase(!zeroBase)}>{zeroBase ? ui('stats.axisAuto') : ui('stats.zeroBase')}</button> : undefined} filtered={layout.filteredSeries[page] ?? []} onToggleFilter={key => applyLayout(toggleSeriesFilter(layout, page, key))} series={report!.series} heading={!condensed} expanded={expandedChart === page} onToggleExpanded={() => toggleExpanded(page)} title={ui(categories[page])} foldControl={condensed ? undefined : view.foldControl(view.chartKey)} plotFoldControl={view.foldControl(view.plotKey, 'corner', 'stats.foldChart', 'stats.unfoldChart')}/></Suspense>
         : key === view.rawKey
           ? <section className="panel"><StatisticsTable data={rawTableOf(page, report)!} foldControl={view.foldControl(view.rawKey)} {...tableDisplay(layout, view.rawKey)} editControls={editMode ? tableSettings(view.rawKey, rawTableOf(page, report)!) : undefined}/></section>
-          : <section className="panel"><StatisticsTable data={table!} foldControl={view.foldControl(key)} {...tableDisplay(layout, key)} editControls={editMode ? tableSettings(key, table!) : undefined}/></section>}{hide}</div>{seam}</Fragment>
+          : <section className="panel">{page === 'storage'
+            ? <StorageInventory data={table!} foldControl={view.foldControl(key)} editControls={editMode ? tableSettings(key, table!) : undefined} historyRange={{days, month, period}} historyControls={rangeControls}/>
+            : <StatisticsTable data={table!} foldControl={view.foldControl(key)} {...tableDisplay(layout, key)} editControls={editMode ? tableSettings(key, table!) : undefined}/>}</section>}{hide}</div>{seam}</Fragment>
   }
 
   /* 单张表格的设置：每页行数、补图标、简洁显示；一表一份，互不影响。 */
@@ -641,7 +647,7 @@ export function Statistics() {
           return report ? renderCard(page, pageView(page, report), report, key, view.ordered.indexOf(key), next) : null
         }
         return <Fragment key={head}>
-          {space.map(page => <CategorySection key={page} params={{instance, category: page, days, month, period, researchSeries, lootTask, includeSeries: pageNeedsSeries(layout, page)}} revision={revision}
+          {space.map(page => <CategorySection key={page} params={{instance, category: page, days, month, period, researchSeries, lootTask, includeSeries: page !== 'storage' && pageNeedsSeries(layout, page)}} revision={revision}
             onState={state => reportOf(page, state.data, state.error)} render={() => null}/>)}
           <section className="statistics-page-section">
             {error ? <ErrorBox message={error} retry={() => setRevision(value => value + 1)}/>

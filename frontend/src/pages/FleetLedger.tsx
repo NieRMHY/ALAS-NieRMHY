@@ -9,6 +9,11 @@ import type {CatalogShip, MindCatalog} from '../mind/types'
 import type {UiKey} from '../i18n'
 import {fleetFactionOrder, translateFleetTech} from '../fleet-tech/i18n'
 import {useFleetPreference} from '../fleet-tech/preferences'
+import {spareCopies} from '../fleet-tech/spares'
+import {shipName} from '../fleet-tech/shipNames'
+import {FleetCardGrid} from './FleetVirtualViews'
+import {FleetShipCard} from './FleetShipCard'
+import {FleetShipDetails, hasShipDetails} from './FleetShipDetails'
 import '../fleet-tech/style.css'
 import './fleet-ledger.css'
 
@@ -30,7 +35,8 @@ export function FleetLedger({instance, report, onReport, onBusy, locked = false}
 }) {
   const alive = useRef(true), list = useId(), table = useRef<HTMLDivElement>(null), focusedShip = useRef('')
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
-  const {ui, language} = useApp(), connection = useConnection(), [params, setParams] = useSearchParams()
+  const {ui, language, instances} = useApp(), connection = useConnection(), [params, setParams] = useSearchParams()
+  const region = instances.find(item => item.name === instance)?.region
   const [catalog, setCatalog] = useState<MindCatalog>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), [saved, setSaved] = useState(false)
   const storageKey = `azurpilot.fleet-ledger.v1.${instance}`
   const [draft, setDraft] = useState<Draft | null>(() => {
@@ -54,6 +60,9 @@ export function FleetLedger({instance, report, onReport, onBusy, locked = false}
   const [minimum, setMinimum] = useFleetPreference<string>(instance, 'ledger.minimum', ''), [maximum, setMaximum] = useFleetPreference<string>(instance, 'ledger.maximum', '')
   const [sort, setSort] = useFleetPreference<Sort>(instance, 'ledger.sort', {column: 'code', direction: 'ascending'})
   const [batch, setBatch] = useState(false), [selected, setSelected] = useState<number[]>([])
+  // Add by MHY, 移植 upstream_nanoda：角色卡与表格共用同一份筛选、排序与草稿，卡片只负责浏览。
+  const [view, setView] = useFleetPreference<string>(instance, 'ledger.view', 'table')
+  const [detail, setDetail] = useState<DraftCard>()
   useEffect(() => {
     let active = true
     setCatalog(undefined)
@@ -260,11 +269,29 @@ export function FleetLedger({instance, report, onReport, onBusy, locked = false}
     {stale && <p role="alert">{ui('analysis.stale')}</p>}
     <div className="ft-search"><input type="search" aria-label={ui('analysis.search')} placeholder={ui('analysis.search')} value={query} onChange={e => setQuery(e.target.value)}/><span>{ui('mind.rowCount', {count: displayRows.length})}</span>
       <div className="ft-chips ledger-batch"><button type="button" disabled={disabled} aria-pressed={batch} onClick={() => {setBatch(!batch); setSelected([])}}>{ui('analysis.batch')}</button>
-      {batch && <button type="button" disabled={disabled || !selected.length} onClick={() => {for (const id of selected) {const row = draft?.ships[id] ?? report?.ships.find(row => row.id === id); if (row && !draft?.deleted.includes(id)) change(row, {review: true})}}}>{ui('analysis.batchReview')} ({selected.length})</button>}</div>
+      {batch && <button type="button" disabled={disabled || !selected.length} onClick={() => {for (const id of selected) {const row = draft?.ships[id] ?? report?.ships.find(row => row.id === id); if (row && !draft?.deleted.includes(id)) change(row, {review: true})}}}>{ui('analysis.batchReview')} ({selected.length})</button>}
+      {/* Add by MHY, 移植 upstream_nanoda：批量选中备用副本与批量删除，只改底账、不动游戏。 */}
+      {batch && <button type="button" disabled={disabled} title={ui('analysis.selectSparesHint')} onClick={() => setSelected(spareCopies(displayRows, draft?.deleted ?? []))}>{ui('analysis.selectSpares')}</button>}
+      {batch && <button type="button" className="ledger-batch-delete" disabled={disabled || !selected.length} onClick={() => {for (const id of selected) {const row = draft?.ships[id] ?? report?.ships.find(row => row.id === id); if (row) remove(row)}; setSelected([])}}>{ui('analysis.deleteSelected')} ({selected.length})</button>}
+      <div className="ledger-view-toggle" role="group" aria-label={ui('analysis.view')}>
+        <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{ui('analysis.tableView')}</button>
+        <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}>{ui('analysis.cardsView')}</button>
+      </div></div>
     </div>
     <p className="ledger-hint">{ui('analysis.inlineHint')} {ui('analysis.fullStarRule')}</p>
+    {/* 角色卡与表格共用同一份数据：卡片只读浏览，编辑仍回到表格的原地编辑，避免两套写入路径。 */}
+    {view === 'cards' && <FleetCardGrid items={displayRows} resetKey={JSON.stringify([query, filters, minimum, maximum, sort, groupFilter, language, draft])} gridClassName="ledger-card-grid" label={ui('analysis.cardsView')} focusId={shipFilter} renderItem={original => {
+      const row = draft?.ships[original.id] ?? original, deleted = draft?.deleted.includes(row.id), info = infoFor(row)
+      const name = shipName(row, language)
+      return <FleetShipCard key={row.id} ship={row} name={name} info={info} typeName={info?.type ? typeName(info.type) : '—'} nationName={nationName(nationValue(info)) || '—'} region={region}
+        className={[deleted ? 'ledger-deleted' : '', draft?.ships[row.id] ? 'ledger-modified' : '', shipFilter === String(row.id) ? 'ledger-highlight' : ''].filter(Boolean).join(' ')}
+        disabled={disabled || !!deleted}
+        batch={batch ? <input type="checkbox" aria-label={`${ui('analysis.batch')} · ${name}`} checked={selected.includes(row.id)} disabled={disabled || deleted} onChange={event => setSelected(event.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))}/> : null}
+        onEdit={() => {setView('table'); const next = new URLSearchParams(params); next.set('ship', String(row.id)); setParams(next, {replace: true})}}
+        onDetails={hasShipDetails(row) ? () => setDetail(row) : undefined}/>
+    }}/>}
     <datalist id={list}>{catalog?.ships.map(info => <option key={`${info.group_type}:${info.name}`} value={info.name}/>)}</datalist>
-    <div className="ft-table-wrap ledger-table-wrap" ref={table}><table><thead><tr>{batch && <th scope="col">{ui('analysis.batch')}</th>}{sortColumns.map(column => <th key={column} scope="col" aria-sort={sort.column === column ? sort.direction : 'none'}><button type="button" className="ft-sort" onClick={() => sortBy(column)}>{ui(sortLabels[column])}<span aria-hidden="true">{sort.column === column ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></th>)}<th scope="col">{ui('analysis.delete')}</th></tr></thead><tbody>{displayRows.map(original => {
+    <div className="ft-table-wrap ledger-table-wrap" ref={table} style={view === 'cards' ? {display: 'none'} : undefined}><table><thead><tr>{batch && <th scope="col">{ui('analysis.batch')}</th>}{sortColumns.map(column => <th key={column} scope="col" aria-sort={sort.column === column ? sort.direction : 'none'}><button type="button" className="ft-sort" onClick={() => sortBy(column)}>{ui(sortLabels[column])}<span aria-hidden="true">{sort.column === column ? sort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></th>)}<th scope="col">{ui('analysis.delete')}</th></tr></thead><tbody>{displayRows.map(original => {
       const row = draft?.ships[original.id] ?? original, deleted = draft?.deleted.includes(row.id), info = infoFor(row)
       const candidates = row.group_type == null ? identityCandidates(row) : []
       const label = (key: UiKey) => `${ui(key)} · ${row.name || ui('analysis.new')} #${row.id}`
@@ -282,5 +309,6 @@ export function FleetLedger({instance, report, onReport, onBusy, locked = false}
       </tr>
     })}</tbody></table></div>
     {!displayRows.length && <p>{ui(report?.ships.length ? 'mind.empty' : 'analysis.emptyLedger')}</p>}
+    {detail && <FleetShipDetails ship={{...detail, name: shipName(detail, language)}} onClose={() => setDetail(undefined)}/>}
   </div>
 }

@@ -761,7 +761,7 @@ test('大世界掉落缺图回退领奖模板并显示月度Boss筛选', async (
   await page.screenshot({path: 'test-results/opsi-drop-template-fallback.png', fullPage: true, animations: 'disabled'})
 })
 
-test('仓库统计显示快照且刷新不会启动游戏扫描', async ({page}) => {
+test('仓库统计显示库存卡片且刷新不会启动游戏扫描', async ({page}) => {
   const requests: string[] = []
   page.on('websocket', socket => socket.on('framesent', event => {
     const payload = JSON.parse(String(event.payload))
@@ -773,12 +773,14 @@ test('仓库统计显示快照且刷新不会启动游戏扫描', async ({page})
     localStorage.setItem('azurpilot.statistics', JSON.stringify({category: 'storage'}))
   })
   await page.goto('/#/i/demo-main/statistics')
-  const table = page.locator('.statistics-table').filter({has: page.getByRole('heading', {name: '仓库物品', exact: true})})
-  await expect(table).toBeVisible()
-  await expect(table.locator('tbody tr')).toHaveCount(25)
-  await expect(table.getByRole('row').filter({hasText: '特装型突破部件'})).toContainText('153')
-  await expect(table.getByRole('row').filter({hasText: '心智单元II'})).toContainText('1,204')
-  await expect.poll(() => table.locator('img').evaluateAll(images => images.length > 0 && images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
+  // 库存页只有汇总与物品卡，不再画整页趋势曲线。
+  const inventory = page.locator('.storage-inventory')
+  await expect(inventory).toBeVisible()
+  await expect(page.locator('.statistics-chart')).toHaveCount(0)
+  await expect(inventory.getByRole('heading', {name: '库存物品', exact: true})).toBeVisible()
+  await expect(inventory.getByRole('button', {name: /特装型突破部件/})).toContainText('153')
+  await expect(inventory.getByRole('button', {name: /心智单元II/})).toContainText('1,204')
+  expect(await inventory.locator('img').count()).toBeGreaterThan(0)
   await page.getByRole('button', {name: '刷新统计', exact: true}).first().click()
   expect(requests.filter(method => method === 'tasks.run')).toHaveLength(0)
   await page.screenshot({path: test.info().outputPath('storage-statistics.png'), fullPage: true})
@@ -787,14 +789,22 @@ test('仓库统计显示快照且刷新不会启动游戏扫描', async ({page})
   await page.getByRole('button', {name: '运行仓库统计', exact: true}).first().click()
   await expect(page.getByRole('alert')).toContainText('实例已在运行')
   await page.reload()
-  await expect(table).toBeVisible()
+  await expect(inventory).toBeVisible()
   await page.goto('/#/i/demo-alt/statistics')
-  await expect(table).toBeVisible()
-  await expect(table.getByRole('cell', {name: '未扫描', exact: true})).toHaveCount(25)
-  await expect(table.getByRole('cell', {name: '—', exact: true})).toHaveCount(25)
+  await expect(inventory.getByRole('button', {name: /特装型突破部件/})).toContainText('未扫描')
+  await expect(inventory.getByRole('button', {name: /心智单元II/})).toContainText('未扫描')
 })
 
-test('仓库趋势复用时间窗口、物品选择和原始记录', async ({page}) => {
+// statistics.report.storage_item 由后端生成后才会进入契约；生成前跳过，避免在合并前误报。
+const storageItemSupported = (() => {
+  try {
+    const contract = JSON.parse(readFileSync(new URL('../src/api/contract.json', import.meta.url), 'utf8'))
+    return Object.hasOwn(contract.methods['statistics.report'].params.properties, 'storage_item')
+  } catch {return false}
+})()
+
+test('库存详情按物品读取单品历史并复用时间窗口', async ({page}) => {
+  test.skip(!storageItemSupported, '等待后端生成 statistics.report.storage_item')
   await page.setViewportSize({width: 1731, height: 1547})
   const requests: Array<{method: string, params: Record<string, unknown>}> = []
   page.on('websocket', socket => socket.on('framesent', event => {
@@ -804,30 +814,29 @@ test('仓库趋势复用时间窗口、物品选择和原始记录', async ({pag
   await page.emulateMedia({reducedMotion: 'reduce'})
   await page.addInitScript(() => {
     localStorage.setItem('azurpilot.theme', 'light')
-    localStorage.setItem('azurpilot.statistics', JSON.stringify({category: 'storage', days: 7}))
+    localStorage.setItem('azurpilot.statistics', JSON.stringify({category: 'storage', days: 7, period: 'day'}))
   })
   await page.goto('/#/i/demo-main/statistics')
-  const chart = page.locator('.statistics-chart')
-  await expect(chart.locator('.stat-chip')).toHaveCount(25)
-  await expect.poll(() => chart.locator('.stat-chip img').evaluateAll(images => images.length === 25 && images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
-  await chart.getByRole('button', {name: '心智单元II', exact: true}).dblclick()
-  await expect(chart.getByRole('img', {name: '心智单元II交互趋势图', exact: true})).toBeVisible()
-  const raw = page.locator('.statistics-table').filter({has: page.getByRole('heading', {name: '心智单元II原始记录', exact: true})})
+  await expect(page.locator('.statistics-chart')).toHaveCount(0)
+  await page.locator('.storage-inventory').getByRole('button', {name: /心智单元II/}).click()
+  const modal = page.locator('dialog.inventory-detail-modal')
+  await expect(modal).toBeVisible()
+  await expect(modal.getByRole('heading', {name: '心智单元II', exact: true})).toBeVisible()
+  const history = modal.locator('.inventory-detail-history')
+  await expect(history.locator('.statistics-chart')).toBeVisible()
+  await expect(history.getByRole('heading', {name: '库存变化趋势', exact: true})).toBeVisible()
+  const raw = history.locator('.statistics-table')
   await expect(raw.locator('tbody tr')).toHaveCount(3)
   await expect(raw.locator('tbody tr').first()).toContainText('1,204')
-  await expect(chart.getByRole('combobox', {name: '图表类型', exact: true})).toContainText('折线')
-  await expect(chart.getByRole('combobox', {name: '采样粒度', exact: true})).toContainText('每次记录')
-  await page.getByRole('combobox', {name: '统计天数', exact: true}).first().click()
+  // 单品历史用 storage_item 只读该物品，并且要求后端附带序列。
+  const lastReport = () => requests.filter(request => request.method === 'statistics.report').at(-1)?.params ?? {}
+  await expect.poll(() => Boolean(lastReport().storage_item)).toBe(true)
+  expect(lastReport().include_series).toBe(true)
+  await modal.getByRole('combobox', {name: '统计天数', exact: true}).first().click()
   await page.getByRole('option', {name: '最近 30 天', exact: true}).click()
   await expect(raw.locator('tbody tr')).toHaveCount(4)
-  await expect.poll(() => requests.filter(request => request.method === 'statistics.report').at(-1)?.params.days).toBe(30)
-  const firstTime = await raw.locator('tbody tr').first().locator('td').first().innerText()
-  await chart.getByLabel('起始时间', {exact: true}).fill(firstTime.replace(' ', 'T').slice(0, 16))
-  await expect(raw.locator('tbody tr')).toHaveCount(1)
-  await chart.getByRole('button', {name: '全部时间', exact: true}).click()
-  await expect(raw.locator('tbody tr')).toHaveCount(4)
-  await page.getByRole('heading', {name: '资源统计', exact: true}).scrollIntoViewIfNeeded()
-  await page.screenshot({path: test.info().outputPath('storage-trends.png'), fullPage: true})
+  await expect.poll(() => lastReport().days).toBe(30)
+  await page.screenshot({path: test.info().outputPath('storage-item-history.png'), fullPage: true})
   expect(requests.some(request => request.method === 'tasks.run')).toBe(false)
 })
 

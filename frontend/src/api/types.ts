@@ -139,17 +139,40 @@ export interface BackgroundGalleryEntry {
   source?: string
 }
 
-export interface DockCard {
+/** 各服舰名；缺失的语言回退到国服目录名。 */
+export type ShipNames = Partial<Record<'cn' | 'en' | 'jp' | 'tw', string | null>>
+
+/**
+ * Add by MHY, 移植 upstream_nanoda：扫描得到的舰船详情字段。
+ * 后端未提供（旧数据或未开启详情扫描）时保持 null，界面显示“未读取”，不猜值。
+ */
+export interface DockDetails {
+  affinity?: number | null
+  oil?: number | null
+  power?: number | null
+  skills?: (number | null)[] | null
+  base_stats?: {
+    durability?: number; cannon?: number; torpedo?: number; air?: number; reload?: number
+    antiaircraft?: number; dodge?: number; antisub?: number
+  } | null
+  detail_updated_at?: string | null
+  stars?: number | null
+  max_stars?: number | null
+}
+
+export interface DockCard extends DockDetails {
   full_star?: boolean | null; form?: 'base' | 'retrofit' | null
   id: number; group_type: number | null; name: string; level: number
   rarity: string; base_rarity: string; extra_exp: number | null; review: boolean; source: string
+  /** 各服显示名（只读，后端附带）；保存时不回传。 */
+  names?: ShipNames | null
 }
 
 export interface LedgerDifference {
   id: string; kind: 'ship' | 'technology' | 'nation'; operation: 'add' | 'update' | 'remove' | 'resolve'
-  ship_id: number | null; group_type: number | null; name: string
+  ship_id: number | null; group_type: number | null; name: string; names?: ShipNames | null
   before: Record<string, unknown> | null; after: Record<string, unknown> | null; fields: string[]
-  candidates: {id: number; name: string; level: number}[]
+  candidates: {id: number; name: string; level: number; names?: ShipNames | null}[]
 }
 
 export interface DockReport {
@@ -157,6 +180,8 @@ export interface DockReport {
   pending_revision: string | null; pending_changes: LedgerDifference[]
   legacy_imported?: boolean
   scan_range?: {min_level: number; max_level: number}
+  // Add by MHY, 移植 upstream_nanoda：扫描选项（详情页、技能页、整船替换）由后端回传。
+  scan_attributes?: boolean; scan_skills?: boolean; overwrite_scan?: boolean
   instance: string; revision: string; updated_at: string | null; min_level: number; max_level: number
   ships: DockCard[]; complete: boolean; review_count: number; source: string
 }

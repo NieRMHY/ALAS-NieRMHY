@@ -11,6 +11,8 @@ import { DEFAULT_TABLE_ROWS } from '../app/statisticsLayout'
 import { useApp } from '../app/context'
 import { localeForLanguage } from '../i18n'
 import { withTranslatedKeys } from './statisticsText'
+import { equipmentArtwork, storageArtwork } from '../lib/game-artwork'
+import { RemoteImage } from './RemoteImage'
 
 const iconBase = import.meta.env.BASE_URL
 /* 键为中文名；withTranslatedKeys 补上译名，翻译后的列名、物品名仍能找到图标。 */
@@ -39,10 +41,22 @@ export const RESEARCH_PREFIX = 'research:'
 // assets/stats/opsi_reward_items，缺失时回退到 opsi_items 中的同名领奖模板。
 export const OPSI_PREFIX = 'opsi:'
 export const STORAGE_PREFIX = 'storage:'
-export const TEMPLATE_PREFIXES = [RESEARCH_PREFIX, OPSI_PREFIX, STORAGE_PREFIX]
-export function resolveIcon(value: string, resources = true): {src: string, label: string} | undefined {
+// Add by MHY, 移植 upstream_nanoda：装备图走远端图库，单元格值形如 'equipment:500'。
+const EQUIPMENT_PREFIX = 'equipment:'
+export const TEMPLATE_PREFIXES = [RESEARCH_PREFIX, OPSI_PREFIX, STORAGE_PREFIX, EQUIPMENT_PREFIX]
+export function resolveIcon(value: string, resources = true): {src: string, label: string, fallbackSrc?: string} | undefined {
+  if (value.startsWith(EQUIPMENT_PREFIX)) {
+    const src = equipmentArtwork(value.slice(EQUIPMENT_PREFIX.length))
+    return src ? {src, label: ''} : undefined
+  }
   if (value.startsWith(STORAGE_PREFIX)) {
-    return {src: `${iconBase}storage-items/${value.slice(STORAGE_PREFIX.length)}.png`, label: ''}
+    const path = value.slice(STORAGE_PREFIX.length)
+    // 后端给 'storage:templates/<仓库模板>' 时优先远端图库，失败回落到后端模板小图；
+    // 旧的 'storage:<模板路径>' 保持原样，不猜路径。
+    const local = `${iconBase}storage-items/${path}.png`
+    // 默认只用后端模板图；显式配置自建图库后改用远端大图，并把模板图留作回退。
+    const artwork = path.startsWith('templates/') ? storageArtwork(path.slice('templates/'.length)) : undefined
+    return artwork ? {src: artwork, fallbackSrc: local, label: ''} : {src: local, label: ''}
   }
   if (value.startsWith(RESEARCH_PREFIX)) {
     const name = value.slice(RESEARCH_PREFIX.length)
@@ -104,7 +118,7 @@ function numericValue(value: StatTable['rows'][number][number]): number | undefi
                 <span className="table-line-first">{cellText(row[0])}：</span>
                 {row.slice(1).map((value, cell) => {const icon = typeof value === 'string' ? resolveIcon(value, false) : undefined
                   const src = icon?.src ?? (numericValue(value) !== undefined ? resourceIcons[data.columns[cell + 1]] : undefined)
-                  return ({src, text: cellText(value, icon)})}).filter(item => item.src && item.text !== '—').map((item, cell) => (
-                  <span className="table-line-cell" key={cell}>{cell ? '、' : ''}{item.src ? <img className="table-resource-icon" src={item.src} alt="" draggable={false}/> : null}{item.src ? '×' : ''}{item.text}</span>))}
-              </p>))}</div>) : (<table><thead><tr>{data.columns.map((column, index) => {const colIcon = resourceIcons[column]; return <th key={column} aria-sort={activeSort?.index === index ? activeSort.descending ? 'descending' : 'ascending' : 'none'}><button onClick={() => {setPage(0); setSort(currentSort => {const current = currentSort ?? data.defaultSort; return {index, descending: current?.index === index ? !current.descending : false}})}}>{colIcon && <img className="table-resource-icon table-header-icon" src={colIcon} alt="" width={24} height={24} draggable={false}/>}{column}{activeSort?.index === index ? activeSort.descending ? <ArrowDown size={14} aria-hidden="true"/> : <ArrowUp size={14} aria-hidden="true"/> : null}</button></th>})}</tr></thead><tbody>{rows.slice(current * perPage, (current + 1) * perPage).map((row, index) => {const templateRow = row.some(value => typeof value === 'string' && TEMPLATE_PREFIXES.some(prefix => value.startsWith(prefix))); return <tr key={index}>{row.map((value, cell) => {const icon = typeof value === 'string' ? resolveIcon(value, !templateRow) : undefined; const formatted = cellText(value, icon); const columnIcon = numericValue(value) !== undefined && (icons || plain) ? resourceIcons[data.columns[cell]] : undefined; return <td key={cell}>{icon ? <span className="table-resource-cell"><img className="table-resource-icon" src={icon.src} alt="" width={26} height={26} draggable={false}/><span>{formatted}</span></span> : columnIcon ? <span className="table-resource-cell"><img className="table-resource-icon" src={columnIcon} alt="" width={26} height={26} draggable={false}/><span>{formatted}</span></span> : formatted}</td>})}</tr>})}</tbody></table>)}{!rows.length && <p className="panel-note">{ui('stats.noRecords')}</p>}</div>{pages > 1 && <div className="table-toolbar"><button className="text-button" disabled={!current} onClick={() => setPage(current - 1)}>{ui('common.previous')}</button><span>{current + 1} / {pages}</span><button className="text-button" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>{ui('common.next')}</button></div>}</section>
+                  return ({src, fallbackSrc: icon?.fallbackSrc, text: cellText(value, icon)})}).filter(item => item.src && item.text !== '—').map((item, cell) => (
+                  <span className="table-line-cell" key={cell}>{cell ? '、' : ''}{item.src ? <RemoteImage className="table-resource-icon" src={item.src} fallbackSrc={item.fallbackSrc} alt="" draggable={false}/> : null}{item.src ? '×' : ''}{item.text}</span>))}
+              </p>))}</div>) : (<table><thead><tr>{data.columns.map((column, index) => {const colIcon = resourceIcons[column]; return <th key={column} aria-sort={activeSort?.index === index ? activeSort.descending ? 'descending' : 'ascending' : 'none'}><button onClick={() => {setPage(0); setSort(currentSort => {const current = currentSort ?? data.defaultSort; return {index, descending: current?.index === index ? !current.descending : false}})}}>{colIcon && <img className="table-resource-icon table-header-icon" src={colIcon} alt="" width={24} height={24} draggable={false}/>}{column}{activeSort?.index === index ? activeSort.descending ? <ArrowDown size={14} aria-hidden="true"/> : <ArrowUp size={14} aria-hidden="true"/> : null}</button></th>})}</tr></thead><tbody>{rows.slice(current * perPage, (current + 1) * perPage).map((row, index) => {const templateRow = row.some(value => typeof value === 'string' && TEMPLATE_PREFIXES.some(prefix => value.startsWith(prefix))); return <tr key={index}>{row.map((value, cell) => {const icon = typeof value === 'string' ? resolveIcon(value, !templateRow) : undefined; const formatted = cellText(value, icon); const columnIcon = numericValue(value) !== undefined && (icons || plain) ? resourceIcons[data.columns[cell]] : undefined; return <td key={cell}>{icon ? <span className="table-resource-cell"><RemoteImage className="table-resource-icon" src={icon.src} fallbackSrc={icon.fallbackSrc} alt="" width={26} height={26} draggable={false}/><span>{formatted}</span></span> : columnIcon ? <span className="table-resource-cell"><RemoteImage className="table-resource-icon" src={columnIcon} alt="" width={26} height={26} draggable={false}/><span>{formatted}</span></span> : formatted}</td>})}</tr>})}</tbody></table>)}{!rows.length && <p className="panel-note">{ui('stats.noRecords')}</p>}</div>{pages > 1 && <div className="table-toolbar"><button className="text-button" disabled={!current} onClick={() => setPage(current - 1)}>{ui('common.previous')}</button><span>{current + 1} / {pages}</span><button className="text-button" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>{ui('common.next')}</button></div>}</section>
 }
