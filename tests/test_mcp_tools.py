@@ -40,10 +40,17 @@ def fixture(directory):
     return root
 
 
-def screenshot_result():
-    return {'image': 'YWJj', 'frame_id': 'f' * 32, 'width': 1280, 'height': 720,
-            'orientation': 'landscape', 'captured_at': '2026-11-06T10:00:00+00:00',
-            'cached': False, 'backend': 'ADB'}
+MISSING = object()
+
+
+def screenshot_result(rotation=1):
+    """旧 worker 可能不带 rotation；用 MISSING 与显式 null 区分两种缺省。"""
+    result = {'image': 'YWJj', 'frame_id': 'f' * 32, 'width': 1280, 'height': 720,
+              'orientation': 'landscape', 'captured_at': '2026-11-06T10:00:00+00:00',
+              'cached': False, 'backend': 'ADB'}
+    if rotation is not MISSING:
+        result['rotation'] = rotation
+    return result
 
 
 class McpToolsTest(unittest.IsolatedAsyncioTestCase):
@@ -315,6 +322,22 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((1280, 720, 'landscape', False),
                              (result.structuredContent['width'], result.structuredContent['height'],
                               result.structuredContent['orientation'], result.structuredContent['cached']))
+            jsonschema.validate(result.structuredContent,
+                                TOOL_BY_NAME['azurpilot_observe_device'].output)
+            self.assertEqual(1, result.structuredContent['rotation'])
+
+    async def test_device_observation_keeps_rotation_null_when_unknown_or_missing(self):
+        """旧 worker 缺字段、显式 null 与非法值都按未知返回，客户端看到 null。"""
+        for rotation in (0, 3, None, MISSING, 90, True):
+            with self.subTest(rotation=rotation), \
+                    patch('module.mcp.tools.run_device',
+                          return_value=screenshot_result(rotation)):
+                result = await self.invoke('azurpilot_observe_device', instance='demo')
+            self.assertFalse(result.isError, result.content[0].text)
+            jsonschema.validate(result.structuredContent,
+                                TOOL_BY_NAME['azurpilot_observe_device'].output)
+            expected = None if rotation in (None, MISSING, 90, True) else rotation
+            self.assertEqual(expected, result.structuredContent['rotation'])
 
     async def test_request_id_deduplicates_writes_and_rejects_different_payload(self):
         revision = self.configs.read('demo')[1]

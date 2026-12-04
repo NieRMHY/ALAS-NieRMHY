@@ -423,7 +423,7 @@ device.emulator_start()   # 深度重启等参数同样委托 platform
 image = device.screenshot()
 ```
 
-MCP 坐标与输入类工具（`azurpilot_click` / `azurpilot_swipe` / `azurpilot_long_press` / `azurpilot_input_text` / `azurpilot_press_key`）在同一个 worker 内调用 `Device` 的对应方法，用操作前后的帧指纹差异回报「画面是否变化」；设备租约只存在于 MCP 服务进程，设备层不感知接管状态。
+MCP 点击、滑动和长按使用截图的像素坐标。即使 nemu_ipc 等后端在设备旋转后仍返回 1280×720，worker 也会比较设备旋转：截图前后各读取一次，只有两次一致的 0/1/2/3 才能用于坐标定位。读取失败或中途旋转记为未知，截图仍可查看；文字、按键和只读诊断不依赖这个值。普通游戏任务仍沿用原有方向回退。MCP 在下发坐标前才同步触控方向，设备租约仍由 MCP 服务进程管理。
 
 ## 19. 调试方法
 

@@ -329,13 +329,19 @@ class AzurPilotAndroid:
         logger.attr('App current (azurpilot_android)', current)
         return current
 
+    # Add by MHY, 虚拟屏固定横屏，只读读取也直接给 0，其它串口仍走 dumpsys。
+    def read_display_rotation(self, *, timeout=10) -> int | None:
+        if self.serial == 'azurpilot_android':
+            return 0
+        return super().read_display_rotation(timeout=timeout)
+
     def get_orientation(self):
         """桥接模式下虚拟屏始终横屏 1280x720，直接返回 0。
 
         注意：本方法在 AzurPilotAndroid 混入类上，MRO 先于 Connection 的 adb 实现。
 
         Returns:
-            int: 屏幕方向角度（固定返回 0）。
+            int: 设备旋转索引（固定为 0）。
         """
         if self.serial == 'azurpilot_android':
             self.orientation = 0

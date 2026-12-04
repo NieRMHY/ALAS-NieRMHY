@@ -11,8 +11,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import jsonschema
+
 from module.api.config_service import ConfigService
 from module.api.runtime_service import RuntimeService
+from module.mcp.registry import TOOL_BY_NAME
 from module.mcp.tools import Tools
 from module.runtime.setting import State
 
@@ -156,16 +159,25 @@ class LegacyToolTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual('第二行\n第三行\n',
                              await self.text('get_recent_logs', instance='demo', lines=2))
 
-    async def test_screenshot_returns_image_content_only(self):
-        raw = {'image': 'YWJj', 'frame_id': 'f' * 32, 'width': 1280, 'height': 720,
-               'orientation': 'landscape', 'captured_at': '2026-11-08T10:00:00+00:00',
-               'cached': False, 'backend': 'ADB'}
-        with patch('module.mcp.tools.run_device', return_value=raw):
-            result = await self.invoke('get_screenshot', instance='demo')
-        self.assertEqual(1, len(result.content))
-        self.assertEqual(('image', 'image/jpeg', 'YWJj'),
-                         (result.content[0].type, result.content[0].mimeType,
-                          result.content[0].data))
+    async def test_screenshot_returns_image_content_only_with_rotation_metadata(self):
+        """旧名称文本仍只有图像；rotation 只进 structuredContent，缺字段按 null。"""
+        for rotation in (0, 3, None, 'missing'):
+            raw = {'image': 'YWJj', 'frame_id': 'f' * 32, 'width': 1280, 'height': 720,
+                   'orientation': 'landscape', 'captured_at': '2026-11-08T10:00:00+00:00',
+                   'cached': False, 'backend': 'ADB'}
+            if rotation != 'missing':
+                raw['rotation'] = rotation
+            with self.subTest(rotation=rotation), \
+                    patch('module.mcp.tools.run_device', return_value=raw):
+                result = await self.invoke('get_screenshot', instance='demo')
+            self.assertEqual(1, len(result.content))
+            self.assertEqual(('image', 'image/jpeg', 'YWJj'),
+                             (result.content[0].type, result.content[0].mimeType,
+                              result.content[0].data))
+            jsonschema.validate(result.structuredContent,
+                                TOOL_BY_NAME['azurpilot_observe_device'].output)
+            expected = None if rotation in (None, 'missing') else rotation
+            self.assertEqual(expected, result.structuredContent['rotation'])
 
     async def test_lifecycle_and_update_keep_old_text(self):
         stopped = {'status': 'stopped', 'tasks': []}

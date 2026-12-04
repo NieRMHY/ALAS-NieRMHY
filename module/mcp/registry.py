@@ -20,12 +20,15 @@ REQUEST_ID = {"type": "string", "minLength": 1, "maxLength": 128,
 LEASE_ID = {"type": "string", "pattern": r"^[0-9a-f]{32}$"}
 FRAME_ID = {"type": "string", "pattern": r"^[0-9a-f]{32}$"}
 COORDINATE = {"type": "integer", "minimum": 0, "maximum": MAX_COORDINATE}
-# 坐标操作共用同一套观测帧语义：可携带 frame_id，尺寸或方向变化即拒绝执行。
+# 坐标操作共用同一套观测帧语义：可携带 frame_id，尺寸/图像方向/设备旋转变化即拒绝。
 FRAME_REFERENCE = {"type": "string", "pattern": r"^[0-9a-f]{32}$",
-                   "description": "可选，azurpilot_observe_device 返回的 frame_id；"
-                                  "用于确认坐标仍属于当前画面"}
+                   "description": "可选，azurpilot_observe_device 返回的 frame_id。"
+                                  "坐标类操作会核对观测帧与动作前画面的尺寸、图像方向与设备旋转，"
+                                  "旋转未知或任一项变化都不下发坐标。文字/按键只核对尺寸与图像横竖。"
+                                  "不传时坐标仍要求当前旋转已知，observation_verified=false"}
 VERIFY = {"type": "boolean", "default": True,
-          "description": "动作后是否再采集一帧并比对画面变化，默认 true"}
+          "description": "动作后是否再采集一帧并比对画面变化，默认 true；"
+                         "false 只跳过动作后的比对，动作前的 frame_id、尺寸与方向校验仍然执行"}
 # 配置值可以是任意 JSON 类型。这里不用布尔 Schema（true/false），因为部分 MCP
 # 客户端的 tools/list 校验器要求 properties 下的每一项都是对象形式的 Schema。
 ANY_JSON = {"type": ["string", "number", "boolean", "object", "array", "null"]}
@@ -111,11 +114,12 @@ def control_properties(extra=None):
         },
         "frame_id": {
             "type": ["string", "null"],
-            "description": "动作后采集的观测帧，可作为下一步坐标操作的 frame_id",
+            "description": "默认是动作后的观测帧；verify=false 时是动作前的帧；只读诊断为 null",
         },
         "observation_verified": {
             "type": "boolean",
-            "description": "操作前是否用 frame_id 校验过画面尺寸与方向",
+            "description": "操作前是否用 frame_id 校验过画面；坐标类会核对尺寸、图像方向与设备旋转，"
+                           "文字/按键只核对尺寸与图像横竖；未传 frame_id 时为 false",
         },
         "detail": {"type": "object", "description": "本次动作的实际参数与后端"},
         **(extra or {}),
@@ -503,15 +507,21 @@ TOOL_REGISTRY = (
     ),
     ToolSpec(
         "azurpilot_observe_device", "observe_device",
-        "需要查看设备画面时主动采集一张截图，返回帧标识、尺寸、方向、采集时间、缓存标记和后端。"
+        "需要查看设备画面时主动采集一张截图，返回帧标识、像素尺寸、图像方向、设备旋转"
+        "（以四分之一圈为单位，取 0/1/2/3；null 表示未知或采样前后不一致）、采集时间、缓存标记和后端。"
         "截图只证明采集成功，不证明任何后续操作或任务完成。"
-        "返回的 frame_id 是坐标操作的唯一参照：把它传给 click/swipe/long_press，"
-        "服务端会在尺寸或方向变化时拒绝继续使用失效观测。",
+        "返回的 frame_id 是坐标操作的首选参照：把它传给 click/swipe/long_press，"
+        "尺寸、图像方向、旋转不匹配或旋转未知时，服务端不会下发坐标。",
         input_schema({"instance": INSTANCE}, ["instance"]),
         output_schema({
             "instance": INSTANCE, "frame_id": {"type": "string"},
             "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
             "orientation": {"type": "string", "enum": ["portrait", "landscape"]},
+            "rotation": {
+                "type": ["integer", "null"], "minimum": 0, "maximum": 3,
+                "description": "设备旋转的四分之一圈数（0/1/2/3）；"
+                               "null 表示未知或采样前后不一致",
+            },
             "captured_at": {"type": "string"}, "cached": {"type": "boolean"},
             "backend": {"type": "string"}, "mime_type": {"type": "string", "enum": ["image/jpeg"]},
         }),
@@ -538,7 +548,10 @@ TOOL_REGISTRY = (
     ToolSpec(
         "azurpilot_click", "click",
         "在已接管设备上点击一个坐标。前置条件：持有 azurpilot_acquire_device_control 的 lease_id，"
-        "并用 azurpilot_observe_device 取得 frame_id；坐标是观测帧的像素坐标（左上角原点）。"
+        "并尽量先用 azurpilot_observe_device 取得 frame_id；坐标是观测帧的像素坐标（左上角原点）。"
+        "带 frame_id 时服务端会核对观测帧与动作前画面的尺寸、图像方向与设备旋转，"
+        "不匹配或旋转未知时不会点击。不传 frame_id 仍要求当前旋转已知，且 observation_verified=false。"
+        "verify=false 只跳过动作后的画面比对，不跳过动作前的校验。"
         "返回 command_dispatched 只表示命令已下发，frame_changed 只表示画面有变化，"
         "都不代表目标任务完成——需要确认结果请再调用 observe_device 或 get_context。",
         input_schema({
@@ -552,7 +565,8 @@ TOOL_REGISTRY = (
     ToolSpec(
         "azurpilot_swipe", "swipe",
         "在已接管设备上从 (x1,y1) 滑动到 (x2,y2)，坐标为观测帧像素坐标，距离小于 10px 会被拒绝。"
-        "前置条件与返回语义同 azurpilot_click：命令下发、画面变化、任务完成是三件事。",
+        "前置条件与返回语义同 azurpilot_click：带 frame_id 时核对尺寸、图像方向与设备旋转；"
+        "verify=false 只跳过动作后的比对；命令下发、画面变化、任务完成是三件事。",
         input_schema({
             "instance": INSTANCE, "lease_id": LEASE_ID,
             "x1": COORDINATE, "y1": COORDINATE, "x2": COORDINATE, "y2": COORDINATE,
@@ -564,7 +578,8 @@ TOOL_REGISTRY = (
     ),
     ToolSpec(
         "azurpilot_long_press", "long_press",
-        "在已接管设备上长按一个坐标，默认 1000 毫秒。前置条件与返回语义同 azurpilot_click。",
+        "在已接管设备上长按一个坐标，默认 1000 毫秒。前置条件与返回语义同 azurpilot_click；"
+        "带 frame_id 时核对尺寸、图像方向与设备旋转。",
         input_schema({
             "instance": INSTANCE, "lease_id": LEASE_ID,
             "x": COORDINATE, "y": COORDINATE,
@@ -577,7 +592,9 @@ TOOL_REGISTRY = (
     ToolSpec(
         "azurpilot_input_text", "input_text",
         "向已接管设备的当前输入框输入文本，只支持 ASCII 字母、数字、空格与 ., _ : / @ + - =；"
-        "不发送回车或确认键，需要时再用 azurpilot_press_key。中文等输入法文本不受支持。",
+        "不发送回车或确认键，需要时再用 azurpilot_press_key。中文等输入法文本不受支持。"
+        "文字输入不使用设备旋转；显式传 frame_id 时只核对尺寸与图像横竖。"
+        "verify=false 只跳过动作后的画面比对。",
         input_schema({
             "instance": INSTANCE, "lease_id": LEASE_ID,
             "text": {"type": "string", "minLength": 1, "maxLength": 200,
@@ -590,7 +607,8 @@ TOOL_REGISTRY = (
     ToolSpec(
         "azurpilot_press_key", "press_key",
         "向已接管设备发送一个明确的 Android 按键（HOME、BACK、ENTER、APP_SWITCH 等），"
-        "不接受任意数字键码。前置条件与返回语义同 azurpilot_click。",
+        "不接受任意数字键码。按键不使用设备旋转；显式传 frame_id 时只核对尺寸与图像横竖。"
+        "verify=false 只跳过动作后的画面比对。",
         input_schema({
             "instance": INSTANCE, "lease_id": LEASE_ID,
             "key": {"type": "string", "enum": sorted(KEYCODES)},
@@ -603,7 +621,8 @@ TOOL_REGISTRY = (
         "azurpilot_adb_shell", "adb_shell",
         "在已接管设备上执行受限只读诊断命令（dumpsys / getprop / wm size|density / pm list|path），"
         "参数以数组传入而不是整条 shell 字符串，白名单外的命令返回 ADB_SHELL_DENIED。"
-        "返回原始输出片段，用于确认为何点击没有生效，不修改设备状态。",
+        "本工具不采集画面、不读取设备旋转；返回原始输出片段，用于确认为何点击没有生效，"
+        "不修改设备状态。",
         input_schema({
             "instance": INSTANCE, "lease_id": LEASE_ID,
             "argv": {"type": "array", "minItems": 1, "maxItems": MAX_SHELL_ARGUMENTS,

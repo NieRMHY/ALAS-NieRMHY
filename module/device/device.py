@@ -476,7 +476,7 @@ class Device(Screenshot, Control, AppControl, Input):
         """获取屏幕方向，方向变化时触发底层控制回调。
 
         Returns:
-            int: 屏幕方向角度（0, 90, 180, 270）。
+            int: 屏幕方向象限索引（0 正常、1 HOME 键在右、2 HOME 键在顶部、3 HOME 键在左）。
         """
         o = super().get_orientation()
 

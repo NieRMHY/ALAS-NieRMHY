@@ -134,6 +134,30 @@ class AdbDeviceWithStatus(AdbDevice):
         return 16384 <= self.port <= 17408
 
 
+# dumpsys display 的 DisplayViewport 区块；字段顺序随 Android 版本变化，按字段解析而不是整行匹配。
+_DISPLAY_VIEWPORT_PATTERN = re.compile(r'DisplayViewport\{([^}]*)\}')
+_DISPLAY_FIELD_PATTERN = re.compile(r'(\w+)=([^,\s}]+)')
+
+
+def _parse_primary_display_rotation(output):
+    viewports = _DISPLAY_VIEWPORT_PATTERN.findall(output or '')
+    rotations = set()
+    for body in viewports:
+        fields = dict(_DISPLAY_FIELD_PATTERN.findall(body))
+        if fields.get('valid') != 'true' or fields.get('isActive') == 'false':
+            continue
+        # 旧格式只有在整份输出只有一个非外接屏区块时，才可将无标识记录当作主屏。
+        legacy = (len(viewports) == 1 and 'displayId' not in fields
+                  and fields.get('type', 'INTERNAL') == 'INTERNAL')
+        if fields.get('displayId') == '0' or legacy:
+            rotations.add(fields.get('orientation'))
+    # 同一主屏出现相互矛盾的记录时，不根据打印顺序猜方向。
+    if len(rotations) != 1:
+        return None
+    value = rotations.pop()
+    return int(value) if value in ('0', '1', '2', '3') else None
+
+
 class Connection(ConnectionAttr):
     def __init__(self, config):
         """
@@ -1035,6 +1059,11 @@ class Connection(ConnectionAttr):
     }
     orientation = 0
 
+    # Add by MHY, 只读方向读取：单次、不重试、不写缓存，解析不到就返回 None 而不是 0。
+    def read_display_rotation(self, *, timeout=10) -> int | None:
+        return _parse_primary_display_rotation(
+            self.adb_shell(['dumpsys', 'display'], timeout=timeout))
+
     @retry
     def get_orientation(self):
         """获取设备屏幕方向。
@@ -1046,23 +1075,11 @@ class Connection(ConnectionAttr):
                 2: HOME 键在顶部
                 3: HOME 键在左侧
         """
-        _DISPLAY_RE = re.compile(
-            r'.*DisplayViewport{.*valid=true, .*orientation=(?P<orientation>\d+), .*deviceWidth=(?P<width>\d+), deviceHeight=(?P<height>\d+).*'
-        )
-        output = self.adb_shell(['dumpsys', 'display'])
-
-        res = _DISPLAY_RE.search(output, 0)
-
-        if res:
-            o = int(res.group('orientation'))
-            if o in Connection._orientation_description:
-                pass
-            else:
-                o = 0
-                logger.warning(f'[设备-连接] 无效的设备方向: {o}，假设为正常')
-        else:
+        # Modify by MHY, 解析下沉到 read_display_rotation；重试仍只由本方法承担，避免叠加。
+        o = self.read_display_rotation()
+        if o is None:
             o = 0
-            logger.warning('[设备-连接] 无法获取设备方向，假设为正常')
+            logger.warning('[设备-连接] 解析不到主显示屏方向，假设为正常')
 
         self.orientation = o
         logger.attr('设备方向', f'{o} ({Connection._orientation_description.get(o, "Unknown")})')

@@ -8,7 +8,7 @@ import jsonschema
 import mcp_server_sse as mcp
 from module.api.config_service import ConfigService
 from module.api.runtime_service import RuntimeService
-from module.mcp.registry import LEGACY_REGISTRY, TOOL_REGISTRY, tool_definitions
+from module.mcp.registry import LEGACY_REGISTRY, TOOL_BY_NAME, TOOL_REGISTRY, tool_definitions
 from module.mcp.tools import Tools
 from tests.test_mcp_tools import fixture
 
@@ -62,6 +62,22 @@ class McpContractTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(tool.annotations.openWorldHint)
                 jsonschema.validators.validator_for(tool.inputSchema).check_schema(tool.inputSchema)
                 jsonschema.validators.validator_for(tool.outputSchema).check_schema(tool.outputSchema)
+
+    def test_observe_rotation_schema_is_nullable_and_bounded(self):
+        """rotation 只暴露 0..3 与 null；旧名称 get_screenshot 共用同一份声明。"""
+        spec = TOOL_BY_NAME['azurpilot_observe_device']
+        rotation = spec.output['properties']['rotation']
+        self.assertEqual(['integer', 'null'], rotation['type'])
+        self.assertEqual(0, rotation['minimum'])
+        self.assertEqual(3, rotation['maximum'])
+        for value in (0, 3, None):
+            jsonschema.validate({'status': 'success', 'rotation': value}, spec.output)
+        for value in (-1, 4, 1.5, True):
+            with self.subTest(value=value), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate({'status': 'success', 'rotation': value}, spec.output)
+        legacy = next(tool for tool in tool_definitions(allow_legacy=True)
+                      if tool.name == 'get_screenshot')
+        self.assertEqual(rotation, legacy.outputSchema['properties']['rotation'])
 
     def test_legacy_names_are_centralized_and_opt_in(self):
         default = {tool.name for tool in tool_definitions()}

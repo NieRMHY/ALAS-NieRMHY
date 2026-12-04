@@ -110,7 +110,11 @@ module/mcp/
 
 ### 设备子进程（run_device / device_worker）
 
-`azurpilot_observe_device`、坐标与输入类工具（`azurpilot_click` / `azurpilot_swipe` / `azurpilot_long_press` / `azurpilot_input_text` / `azurpilot_press_key` / `azurpilot_adb_shell`）、`azurpilot_restart_emulator`、`azurpilot_restart_adb` 在 spawn 子进程中执行，结果经临时目录里的 JSON 文件回传。截图返回 `ImageContent`，同时给结构化观测元数据：`frame_id`、宽高、方向、UTC 采集时间、是否缓存帧和截图后端；输入类操作额外回传操作前后的帧差异（`frame_changed` / `frame_difference`），把「命令已下发」与「画面已变化」分开陈述。校验链是「父进程查租约与帧是否存在 → 子进程拿当前帧校验宽高/方向 → 动作参数再按当前帧边界校验」，任何一步失败都在下发前中止。设计原因：设备库可能无限重试，只有进程级硬超时（join 后回收整棵进程树）能保证服务不被拖死；同时隔离 `ALAS_CONFIG_NAME` 等环境变量污染与重型导入。清理无法确认退出时抛 `DeviceCleanupError` 并禁用设备工具直到重启。
+设备截图、输入和重启操作在独立子进程执行，结果通过临时 JSON 返回。`azurpilot_observe_device` 的截图附带 `frame_id`、宽高、图像横竖方向、`rotation`、UTC 采集时间、缓存标记和后端。`rotation` 是设备旋转索引（0/1/2/3，不是角度）。截图前后各做一次短时只读探测；两次均有值且一致才记录。读不到或中途旋转则返回 `null`，图像仍可查看。
+
+点击、滑动和长按以观测帧的像素定位。推荐传 `frame_id`：父进程查租约和帧是否存在，子进程比对宽高、图像横竖及设备旋转，再检查坐标边界。缺旋转字段的旧帧、旋转未知的帧、或者与当前帧不匹配的参照，均在下发前返回 `STALE_OBSERVATION`，重新观测后再操作。兼容不传 `frame_id` 的旧调用：仍要求当前旋转可靠，但不宣称核验过参照。文字和按键不依赖旋转；若带 `frame_id`，仍核对尺寸和图像横竖。只读 ADB 诊断不取图。
+
+`verify=false` 仅跳过动作后的截图比对，不跳过上述前置校验。动作后采样失败或方向不稳不是重发命令的理由：`command_dispatched` 表示命令已下发，`frame_changed` / `frame_difference` 只比较画面，不证明任务完成。设备库可能阻塞，子进程由父进程硬超时并回收进程树，也隔离了 `ALAS_CONFIG_NAME` 和重型导入。清理无法确认退出时抛 `DeviceCleanupError` 并禁用设备工具直到重启。
 
 Add by MHY, 观测与动作前校验直接调用原始截图后端，跳过游戏侧点击、卡死检查和资源记账；后端失败直接交回错误，保持失败路径同样只读。
 
@@ -251,7 +255,7 @@ MCP 客户端 ──JSON-RPC（SSE 事件下行 / POST 上行 / streamable POST�
           ──> 返回 before/after + 新 revision；worker 经 ConfigWatcher 检测 mtime 后热重载
 日志：RuntimeService.logs(after) ──> get_logs 按游标续读（级别 / 关键词过滤）
 统计：statistics_service.report / resource_service.resource_flows ──> 字段归一与 state 判定（只读本地库）
-设备观测：spawn 子进程 ──result.json──> ImageContent + {frame_id, 尺寸, 方向, 采集时间, 缓存, 后端}
+设备观测：spawn 子进程 ──result.json──> ImageContent + {frame_id, 尺寸, 图像横竖, rotation 或 null, 采集时间, 缓存, 后端}
 操作确认：get_operation(operation_id) ──> pending / success / failed + 已确定结果或错误
 旧名称：结构化结果 ──legacy.render（线程内）──> 旧文本 content[0]
 所有响应：CallToolResult { content: 简短文本, structuredContent: 状态信封, isError }
@@ -322,7 +326,7 @@ MCP 没有自己的 `<Task>.<Group>.<Argument>` 配置，行为由部署配置�
 | `TOOL_TIMEOUT` / `DEVICE_TIMEOUT` | 超过槽超时（普通 90 秒，设备另计） | `retryable=true` 但 `outcome_certain=false`；操作保持 pending，先查 `azurpilot_get_operation`，不要重放 |
 | `DEVICE_FAILED` / `DEVICE_CLEANUP_FAILED` | 设备子进程异常退出或进程树未确认退出 | 后者禁用设备工具（`devices.closed`），句柄留待关闭时再清理；不静默 kill |
 | `DEVICE_IN_USE` | 设备正由实例调度器控制 | `retryable=false`；`next_step` 指向 `azurpilot_get_context`，需要接管时由管理端停止实例 |
-| `STALE_OBSERVATION` / `OUT_OF_RANGE` | 观测帧已失效或坐标超出画面 | 结构化错误并附尺寸信息；`next_step` 要求重新 `azurpilot_observe_device` |
+| `STALE_OBSERVATION` / `OUT_OF_RANGE` | 参照帧丢失、尺寸或图像横竖变化；坐标操作的旋转未知或已变化；或坐标越界 | 附相应的尺寸、方向或坐标；`next_step` 指向 `azurpilot_observe_device` |
 | `ADB_SHELL_DENIED` / `UNSUPPORTED_TEXT` | 诊断命令或输入文本不在白名单 | `retryable=false`；`details` 给出允许范围 |
 | `SERVICE_STOPPING` | 服务关闭中收到新调用 | 结构化错误，不隐式排队 |
 | `READ_ONLY` / `INVALID_PARAMS`（配置） | 配置白名单/类型校验拒绝 | 结构化错误；兼容入口的 `clear_scheduler_queue` 对只读任务保留并报告 |
@@ -350,7 +354,7 @@ MCP 没有自己的 `<Task>.<Group>.<Argument>` 配置，行为由部署配置�
 | --- | --- | --- | --- |
 | 任务参数定义（args.json + zh-CN i18n） | `ConfigService.args` / `translations` 实例内存 | 首次工具调用惰性加载一次 | 进程重启；配置定义变更后需重启 MCP 服务 |
 | 实例配置 | 每次调用读 `config/<instance>.json` 并与 `template.json` 合并 | 不缓存（读操作不触发运行器写回） | — |
-| 观测帧 | `cache/mcp_frames/<instance>/<frame_id>.json` | `observe_device` 写入，输入类操作前读取 | 每实例最多 20 帧，按修改时间淘汰 |
+| 观测帧 | `cache/mcp_frames/<instance>/<frame_id>.json` | 观测、动作前后采样时写入；输入带 `frame_id` 时读取 | 每实例最多 20 帧；记录宽高、图像横竖与 `rotation`。旋转未知等同于缺少坐标参照，但不丢弃截图 |
 | 写操作台账 | `OperationStore.items` / `requests` 内存 | 每次写调用登记，重试与 `get_operation` 查询 | 容量 256 按插入顺序淘汰；服务重启后不可查询 |
 | 设备租约 | `Tools.leases` 内存 | 输入类工具每次校验 | 过期 / 释放 / 调度器恢复 / 服务重启 |
 | 设备工具结果 | 临时目录 `result.json`，用后即删 | — | — |
@@ -394,6 +398,7 @@ MCP 没有自己的 `<Task>.<Group>.<Argument>` 配置，行为由部署配置�
 - **`require_revision=True` 的校验必须留在 `config_transaction` 锁内**：先读快照再比对 revision 才会真正防止并发写入插队；`dry_run` 与提交共用同一套字段/跨字段校验，不能出现「预览通过、提交失败」。
 - **属性 Schema 必须是对象**：不要用 JSON Schema 的布尔写法（`true` / `false`）表示「任意值」，也尽量不用 `const`。部分 MCP 客户端会用 Zod 之类的校验器解析 `tools/list`，遇到布尔属性 Schema 会拒绝整份工具目录（表现为连不上、报 `Invalid input`），哪怕该 Schema 本身合法。任意 JSON 值统一用 `ANY_JSON`（显式 `type` 数组），常量改用单值 `enum`；`tests/test_mcp_contract.py` 有回归守卫。
 - **设备动作不要用 `Control.click` 的检查链**：MCP 的点击走 `click_methods` 直接下发（外部接管期间不参与游戏卡死检测与资源统计），改这一层前先确认没有把 `GameStuckError` 引进来。
+- **坐标定位不要把未知旋转当 0**：`orientation` 只是图像横竖，`rotation=0` 是确实观测到的方向，`null` 表示未知。MCP 使用不带游戏回退的 `read_display_rotation()`；输入前比较观测值，不用旧截图推测新坐标。
 
 ## 17. 已知限制
 

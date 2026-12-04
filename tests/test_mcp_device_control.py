@@ -117,7 +117,7 @@ class DeviceControlTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_click_separates_dispatched_frame_change_and_task_completion(self):
         lease = await self.acquire()
-        record = {'width': 1280, 'height': 720, 'orientation': 'landscape'}
+        record = {'width': 1280, 'height': 720, 'orientation': 'landscape', 'rotation': 1}
         with patch('module.mcp.tools.load_frame', return_value=record), \
                 patch('module.mcp.tools.run_device', return_value=control_result()) as device:
             result = await self.invoke('azurpilot_click', instance='demo',
@@ -140,6 +140,78 @@ class DeviceControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('点击已发送', summary)
         self.assertIn('画面已变化', summary)
         self.assertIn('任务是否完成未知', summary)
+
+    async def test_coordinate_frame_without_confirmed_rotation_is_refused_locally(self):
+        """旧帧缺 rotation 或为 null 时不能当坐标参照，且不启动设备子进程。"""
+        for rotation in ('missing', None, False, 3.0, 4):
+            lease = await self.acquire()
+            record = {'width': 1280, 'height': 720, 'orientation': 'landscape'}
+            if rotation != 'missing':
+                record['rotation'] = rotation
+            with self.subTest(rotation=rotation), \
+                    patch('module.mcp.tools.load_frame', return_value=record), \
+                    patch('module.mcp.tools.run_device') as device:
+                error = await self.error('azurpilot_click', instance='demo',
+                                         lease_id=lease['lease_id'], x=10, y=10,
+                                         frame_id='b' * 32)
+            self.assertEqual('STALE_OBSERVATION', error['error']['code'])
+            self.assertEqual('azurpilot_observe_device', error['next_step']['tool'])
+            self.assertIsNone(error['error']['details']['rotation'])
+            device.assert_not_called()
+
+    async def test_coordinate_frame_with_confirmed_rotation_reaches_device(self):
+        for rotation in (0, 3):
+            lease = await self.acquire()
+            record = {'width': 1280, 'height': 720, 'orientation': 'landscape',
+                      'rotation': rotation}
+            with self.subTest(rotation=rotation), \
+                    patch('module.mcp.tools.load_frame', return_value=record), \
+                    patch('module.mcp.tools.run_device',
+                          return_value=control_result()) as device:
+                data = await self.data('azurpilot_click', instance='demo',
+                                       lease_id=lease['lease_id'], x=10, y=10,
+                                       frame_id='b' * 32)
+            self.assertTrue(data['observation_verified'])
+            device.assert_called_once()
+
+    async def test_text_input_does_not_require_device_rotation(self):
+        """文字/按键只核对尺寸与图像横竖，旧帧缺 rotation 仍可执行。"""
+        lease = await self.acquire()
+        record = {'width': 1280, 'height': 720, 'orientation': 'landscape'}
+        raw = control_result(observation_verified=True,
+                             detail={'text_length': 4, 'confirm_key_sent': False})
+        with patch('module.mcp.tools.load_frame', return_value=record), \
+                patch('module.mcp.tools.run_device', return_value=raw) as device:
+            data = await self.data('azurpilot_input_text', instance='demo',
+                                   lease_id=lease['lease_id'], text='test',
+                                   frame_id='b' * 32)
+        self.assertTrue(data['observation_verified'])
+        device.assert_called_once()
+
+    async def test_click_without_frame_is_unverified_even_when_worker_claims_verified(self):
+        lease = await self.acquire()
+        with patch('module.mcp.tools.run_device',
+                   return_value=control_result(observation_verified=True)):
+            data = await self.data('azurpilot_click', instance='demo',
+                                   lease_id=lease['lease_id'], x=1, y=1)
+        self.assertFalse(data['observation_verified'])
+
+    async def test_verify_false_only_skips_post_action_comparison(self):
+        """verify=false 仍带 frame_id 做动作前校验，只把动作后的比对置空。"""
+        lease = await self.acquire()
+        record = {'width': 1280, 'height': 720, 'orientation': 'landscape', 'rotation': 1}
+        with patch('module.mcp.tools.load_frame', return_value=record), \
+                patch('module.mcp.tools.run_device',
+                      return_value=control_result(frame_changed=None,
+                                                  frame_difference=None)) as device:
+            data = await self.data('azurpilot_click', instance='demo',
+                                   lease_id=lease['lease_id'], x=1, y=1,
+                                   frame_id='b' * 32, verify=False)
+        self.assertTrue(data['observation_verified'])
+        self.assertIsNone(data['frame_changed'])
+        _, _, params = device.call_args.args
+        self.assertEqual('b' * 32, params['frame_id'])
+        self.assertFalse(params['verify'])
 
     async def test_unverified_click_reports_null_frame_change(self):
         lease = await self.acquire()

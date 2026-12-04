@@ -9,8 +9,10 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
+from module.logger import logger
 from module.mcp.device_contract import (
     CONTROL_OPERATIONS,
+    POINT_OPERATIONS,
     SIGNATURE_SIZE,
     STATUS_BAR_RATIO,
     DeviceOperationError,
@@ -20,6 +22,7 @@ from module.mcp.device_contract import (
     escape_text,
     frame_changed,
     keycode,
+    normalize_rotation,
     save_frame,
     truncate,
     validate_shell,
@@ -151,6 +154,29 @@ def capture_image(device):
     return Screenshot.screenshot(device)
 
 
+def _read_frame_rotation(device):
+    # Add by MHY, 方向是截图的附加信息；单次短查询失败时仍保留像素，不触发游戏侧恢复。
+    try:
+        return normalize_rotation(device.read_display_rotation(timeout=2))
+    except Exception as exc:
+        logger.debug(f'[MCP-设备] 设备旋转采样失败: {exc}')
+        return None
+
+
+def _prepare_coordinate_input(device, rotation):
+    method = device.config.Emulator_ControlMethod
+    if method == 'minitouch':
+        # 延迟握手会用游戏侧回退值覆盖 orientation。先完成握手，再采样并恢复已确认的值。
+        _ = device.minitouch_builder
+        ready_rotation = _read_frame_rotation(device)
+        if ready_rotation != rotation:
+            raise DeviceOperationError('STALE_OBSERVATION', '触控连接就绪后设备旋转未能匹配，请重新观测',
+                                       {'observed_rotation': rotation, 'current_rotation': ready_rotation})
+    device.orientation = rotation
+    if method == 'MaaTouch' and device.serial != 'azurpilot_android':
+        device.on_orientation_change_maatouch()
+
+
 def capture(device, instance):
     """
     采集一帧画面并登记观测帧记录。
@@ -160,12 +186,18 @@ def capture(device, instance):
         instance (str): 实例名称，用于隔离帧缓存。
 
     Returns:
-        dict: 含 JPEG base64、帧标识、尺寸、方向、采集时间、后端与灰度签名。
+        dict: 含 JPEG base64、帧标识、尺寸、方向、设备旋转、采集时间、后端与灰度签名。
     """
     from PIL import Image
 
-    buffered = BytesIO()
-    image = Image.fromarray(capture_image(device))
+    before = _read_frame_rotation(device)
+    pixels = capture_image(device)
+    after = _read_frame_rotation(device)
+    image = Image.fromarray(pixels)
+    # 横屏后端旋转后仍可能输出 1280×720，不能把截图后的新方向标到旧像素上。
+    rotation = after if before == after else None
+    if rotation is None:
+        logger.warning(f'[MCP-设备] 截图前后未取得一致的旋转值 ({before}, {after})，此帧仅供查看，不用于坐标定位')
     width, height = image.size
     # 状态栏的时钟与电量会自然跳动，不裁掉会让「画面未变化」误判为已变化。
     body = image.convert('L').crop((0, int(height * STATUS_BAR_RATIO), width, height))
@@ -177,12 +209,14 @@ def capture(device, instance):
         'width': width,
         'height': height,
         'orientation': 'landscape' if width >= height else 'portrait',
+        'rotation': rotation,
         'captured_at': datetime.now(timezone.utc).isoformat(),
         'cached': False,
         'backend': str(device.config.Emulator_ScreenshotMethod),
         'signature': signature,
     }
     save_frame(instance, record)
+    buffered = BytesIO()
     image.save(buffered, format='JPEG')
     return {
         'image': base64.b64encode(buffered.getvalue()).decode('ascii'),
@@ -190,6 +224,7 @@ def capture(device, instance):
         'width': width,
         'height': height,
         'orientation': record['orientation'],
+        'rotation': rotation,
         'captured_at': record['captured_at'],
         'cached': False,
         'backend': record['backend'],
@@ -197,27 +232,37 @@ def capture(device, instance):
     }
 
 
-def verify_observation(record, current):
+def verify_observation(record, current, *, coordinates=True):
     """
-    比对观测帧与当前画面尺寸；方向或尺寸变化即视为观测失效。
+    检查参照帧的尺寸和横竖屏；坐标输入还要求已知、一致的设备旋转。
 
     Args:
-        record (dict): 之前的观测帧记录。
+        record (dict | None): 之前的观测帧；旧客户端未传 frame_id 时为 None。
         current (dict): 本次采集的当前帧。
+        coordinates (bool): 本次输入是否使用像素坐标。
 
     Raises:
         DeviceOperationError: 画面尺寸或方向已变化时抛出。
     """
-    if (record['width'], record['height']) != (current['width'], current['height']):
+    if record is not None and (record['width'], record['height']) != (current['width'], current['height']):
         raise DeviceOperationError(
             'STALE_OBSERVATION',
             '设备画面尺寸已变化，原观测帧的坐标不再可靠；请重新观测后再操作',
             {'observed': [record['width'], record['height']],
              'current': [current['width'], current['height']]})
-    if record['orientation'] != current['orientation']:
+    if record is not None and record['orientation'] != current['orientation']:
         raise DeviceOperationError(
             'STALE_OBSERVATION', '设备方向已变化，原观测帧的坐标不再可靠；请重新观测后再操作',
             {'observed': record['orientation'], 'current': current['orientation']})
+    if not coordinates:
+        return
+    observed_rotation = normalize_rotation(record.get('rotation')) if record is not None else None
+    current_rotation = normalize_rotation(current.get('rotation'))
+    if current_rotation is None or (record is not None and observed_rotation != current_rotation):
+        reason = '设备旋转未知' if None in (observed_rotation, current_rotation) else '设备旋转已变化'
+        raise DeviceOperationError(
+            'STALE_OBSERVATION', f'{reason}，请重新观测后再操作坐标',
+            {'observed_rotation': observed_rotation, 'current_rotation': current_rotation})
 
 
 def dispatch_control(device, operation, params, width, height):
@@ -337,6 +382,7 @@ def perform(operation, instance, params=None):
 
     current = capture(device, instance)
     observed = params.get('frame_id')
+    record = None
     if observed:
         from module.mcp.device_contract import load_frame
 
@@ -345,7 +391,11 @@ def perform(operation, instance, params=None):
             raise DeviceOperationError(
                 'STALE_OBSERVATION', '观测帧不存在或已淘汰，请重新观测后再操作',
                 {'frame_id': observed})
-        verify_observation(record, current)
+    coordinates = operation in POINT_OPERATIONS
+    verify_observation(record, current, coordinates=coordinates)
+    if coordinates:
+        # 仅在下发坐标时刷新触控状态；单纯查看截图不应重建 MaaTouch。
+        _prepare_coordinate_input(device, current['rotation'])
 
     try:
         detail = dispatch_control(device, operation, params,

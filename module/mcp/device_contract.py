@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 
 
-# 设备控制类工具：必须持有租约才能执行。
-CONTROL_OPERATIONS = ('click', 'swipe', 'long_press', 'input_text', 'press_key', 'adb_shell')
+# Add by MHY, 坐标动作共享旋转校验；文字、按键和 ADB 诊断只共享租约要求。
+POINT_OPERATIONS = ('click', 'swipe', 'long_press')
+CONTROL_OPERATIONS = (*POINT_OPERATIONS, 'input_text', 'press_key', 'adb_shell')
 
 # 坐标系固定为观测帧的像素坐标（左上角原点），与截图尺寸一致。
 MAX_COORDINATE = 10000
@@ -63,6 +64,11 @@ def frame_root():
 
 def frame_path(instance, frame_id):
     return frame_root() / instance / f'{frame_id}.json'
+
+
+def normalize_rotation(value):
+    # JSON 中的 false/true 在 Python 会与 0/1 比较相等，但它们不是旋转索引。
+    return value if type(value) is int and 0 <= value <= 3 else None
 
 
 def save_frame(instance, record):

@@ -18,7 +18,7 @@ from module.api.runtime_service import RuntimeService
 from module.api.update_service import update_service
 from module.config.time_source import now as current_time
 from module.mcp import legacy as legacy_contract
-from module.mcp.device_contract import CONTROL_OPERATIONS, load_frame
+from module.mcp.device_contract import CONTROL_OPERATIONS, POINT_OPERATIONS, load_frame, normalize_rotation
 from module.mcp.execution import BoundedCalls, DEVICE_TIMEOUTS, DeviceCleanupError, cleanup_device, run_device
 from module.mcp.registry import resolve, tool_definitions
 from module.runtime.setting import State
@@ -506,36 +506,49 @@ class Tools:
         if spec.device_operation in CONTROL_OPERATIONS:
             self.require_lease(arguments['instance'], arguments.get('lease_id'))
         observed = arguments.get('frame_id')
-        if observed and load_frame(arguments['instance'], observed) is None:
-            # 先在本进程查观测帧，避免为一个已失效的参照启动设备子进程。
-            raise ApiError('STALE_OBSERVATION', '观测帧不存在或已淘汰，请重新观测后再操作',
-                           {'frame_id': observed})
+        if observed:
+            record = load_frame(arguments['instance'], observed)
+            if record is None:
+                # 先在本进程查观测帧，避免为一个已失效的参照启动设备子进程。
+                raise ApiError('STALE_OBSERVATION', '观测帧不存在或已淘汰，请重新观测后再操作',
+                               {'frame_id': observed})
+            if spec.device_operation in POINT_OPERATIONS and normalize_rotation(record.get('rotation')) is None:
+                # 旧帧没有已确认的设备旋转时不能当坐标参照：横屏后端转 90°/180°
+                # 后图像仍是 1280x720，只有旋转值能证明坐标没被用到别的方向。
+                raise ApiError(
+                    'STALE_OBSERVATION',
+                    '观测帧缺少已确认的设备旋转，请重新观测后再做坐标操作',
+                    {'frame_id': observed, 'rotation': None})
 
     def device_result(self, spec, arguments, raw):
         operation = spec.device_operation
         if operation == 'get_screenshot':
+            rotation = normalize_rotation(raw.get('rotation'))
             payload = {'status': 'success', 'instance': arguments['instance'], **{
                 key: raw[key] for key in ('frame_id', 'width', 'height', 'orientation',
                                           'captured_at', 'cached', 'backend')
-            }, 'mime_type': 'image/jpeg'}
+            }, 'rotation': rotation, 'mime_type': 'image/jpeg'}
             image = ImageContent(type='image', data=raw['image'], mimeType='image/jpeg')
             return ToolResult(
                 payload,
                 f"已采集 {arguments['instance']} 的 {payload['width']}×{payload['height']} 截图；"
                 f"frame_id={payload['frame_id']}，方向={payload['orientation']}，"
-                f"cached={payload['cached']}，backend={payload['backend']}",
+                f"旋转={rotation if rotation is not None else '未知'}，cached={payload['cached']}，backend={payload['backend']}",
                 [image])
         if operation == 'restart_emulator':
             return ToolResult({'status': 'success', 'instance': arguments['instance'], 'restart_executed': True},
                               '模拟器重启流程已执行；请重新观测设备确认可用')
         if operation in CONTROL_OPERATIONS:
+            observed = arguments.get('frame_id')
             payload = {
                 'status': 'success', 'instance': arguments['instance'],
                 'lease_id': arguments['lease_id'], 'command_dispatched': True,
                 'frame_changed': raw.get('frame_changed'),
                 'frame_difference': raw.get('frame_difference'),
                 'frame_id': raw.get('frame_id'),
-                'observation_verified': bool(raw.get('observation_verified')),
+                # 没有 frame_id 就没有可对照的观测帧；即使子进程回报已校验，
+                # 也要如实报 false，旧客户端才知道本次没有帧参照。
+                'observation_verified': bool(raw.get('observation_verified')) and bool(observed),
                 'detail': raw.get('detail') or {},
             }
             if 'output' in raw:
