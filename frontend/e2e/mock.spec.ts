@@ -1142,7 +1142,8 @@ test('统计与监控复用分段控件的样式及键盘切换', async ({page})
   await monitor.screenshot({path: 'test-results/segmented-monitor-light.png'})
   const appearance = await monitor.evaluate(control => {
     const style = getComputedStyle(control)
-    return [style.backgroundColor, style.borderColor, style.borderRadius, control.querySelector('button')!.getBoundingClientRect().height]
+    // 监控面板入场时有卡片缩放动画，getBoundingClientRect 会带上父级 transform；这里比对布局高度。
+    return [style.backgroundColor, style.borderColor, style.borderRadius, (control.querySelector('button') as HTMLElement).offsetHeight]
   })
   await monitor.getByRole('tab', {name: '日志', exact: true}).focus()
   await page.keyboard.press('ArrowRight')
@@ -1157,7 +1158,7 @@ test('统计与监控复用分段控件的样式及键盘切换', async ({page})
   expect(await statistics.evaluate(control => {
     // 分类栏的控件面绘制在伪元素上，元素本体为透明背景。
     const style = getComputedStyle(control, '::after')
-    return [style.backgroundColor, style.borderColor, style.borderRadius, control.querySelector('button')!.getBoundingClientRect().height]
+    return [style.backgroundColor, style.borderColor, style.borderRadius, (control.querySelector('button') as HTMLElement).offsetHeight]
   })).toEqual(appearance)
 })
 

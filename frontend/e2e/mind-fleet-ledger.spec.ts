@@ -1,4 +1,4 @@
-import {expect, test} from '@playwright/test'
+import {expect, test, type Page, type TestInfo} from '@playwright/test'
 import {spawnSync} from 'node:child_process'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
@@ -14,7 +14,60 @@ test.beforeEach(async ({page}) => {
   })
 })
 
-test('scan page exports the latest ship JSON without accepting pending changes', async ({page}, info) => {
+type SavePickerMode = 'absent' | 'save' | 'cancel'
+
+/**
+ * 另存为夹具：headless Chromium 在本源上原生提供 showSaveFilePicker，弹窗不会自动结束，
+ * 所以每个用例都显式替换它，分别覆盖“无 picker 走下载”“picker 写入并关闭”“用户取消”。
+ */
+async function installSavePicker(page: Page, mode: SavePickerMode) {
+  if (mode === 'absent') {
+    await page.addInitScript(() => {
+      try {Object.defineProperty(window, 'showSaveFilePicker', {value: undefined, configurable: true})}
+      catch {Object.assign(window, {showSaveFilePicker: undefined})}
+    })
+    return
+  }
+  if (mode === 'save') {
+    await page.addInitScript(() => {
+      const state = window as unknown as {__savedFile: {name?: string; text?: string; closed?: boolean} | null}
+      state.__savedFile = null
+      Object.defineProperty(window, 'showSaveFilePicker', {configurable: true, value: async (options: {suggestedName?: string}) => ({
+        createWritable: async () => ({
+          write: async (blob: Blob) => {state.__savedFile = {name: options?.suggestedName, text: await blob.text()}},
+          close: async () => {if (state.__savedFile) state.__savedFile.closed = true},
+        }),
+      })})
+    })
+    return
+  }
+  await page.addInitScript(() => {
+    const state = window as unknown as {__pickerCalls: number}
+    state.__pickerCalls = 0
+    Object.defineProperty(window, 'showSaveFilePicker', {configurable: true, value: async () => {
+      state.__pickerCalls += 1
+      throw new DOMException('用户取消', 'AbortError')
+    }})
+  })
+}
+
+/** 记录 <a download> 回退点击：取消分支必须为 0，下载分支必须为 1。 */
+async function installDownloadProbe(page: Page) {
+  await page.addInitScript(() => {
+    const state = window as unknown as {__downloadClicks: number}
+    state.__downloadClicks = 0
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      state.__downloadClicks += 1
+      return click.call(this)
+    }
+  })
+}
+
+const downloadClicks = (page: Page) => page.evaluate(() => (window as unknown as {__downloadClicks: number}).__downloadClicks)
+
+/** 首次读取给旧账本，之后给最新账本：导出必须用最新一次读取，而不是页面首帧的快照。 */
+async function openExportPage(page: Page, info: TestInfo) {
   const instance = `export-${info.testId.replace(/[^a-z0-9]/gi, '').slice(-12)}-${info.retry}`
   await page.goto('/'); await rpc(page, 'instances.create', {name: instance}); await page.goto('about:blank')
   const latest: DockReport = {instance, revision: 'latest', updated_at: '2026-11-03T12:00:00',
@@ -42,20 +95,66 @@ test('scan page exports the latest ship JSON without accepting pending changes',
   await page.goto(`/#/i/${instance}/task/FleetAnalysis?tab=scan`)
   const button = page.getByRole('button', {name: '导出舰船 JSON', exact: true})
   await expect(button).toBeEnabled()
+  return {instance, latest, methods, button}
+}
+
+const expectLatestPayload = (payload: Record<string, unknown>, latest: DockReport) => {
+  expect(payload).toEqual({version: 1, exported_at: expect.any(String), ...latest})
+  expect(Number.isNaN(Date.parse(String(payload.exported_at)))).toBe(false)
+  expect(payload.ships).toHaveLength(2)
+  expect(payload.pending_changes).toHaveLength(1)
+}
+
+/** 导出只读一次最新账本，不采纳、不写回待确认差异。 */
+async function expectLedgerUntouched(page: Page, methods: string[], start: number) {
+  expect(methods.slice(start)).toEqual(['dock.report'])
+  await expect(page.getByText('已确认舰船: 2 · 待确认差异: 1', {exact: true})).toBeVisible()
+  await expect(page.getByRole('button', {name: '接受 ship:1', exact: true})).toBeVisible()
+}
+
+test('scan page exports the latest ship JSON without accepting pending changes', async ({page}, info) => {
+  await installDownloadProbe(page)
+  await installSavePicker(page, 'absent')
+  const {instance, latest, methods, button} = await openExportPage(page, info)
+  expect(await page.evaluate(() => typeof (window as unknown as {showSaveFilePicker?: unknown}).showSaveFilePicker)).toBe('undefined')
   const start = methods.length
   const downloadPromise = page.waitForEvent('download')
   await button.click()
   const download = await downloadPromise
   expect(download.suggestedFilename()).toMatch(new RegExp(`^${instance}-ships-.*\\.json$`))
-  const payload = JSON.parse(await readFile((await download.path())!, 'utf8'))
-  expect(payload).toEqual({version: 1, exported_at: expect.any(String), ...latest})
-  expect(Number.isNaN(Date.parse(payload.exported_at))).toBe(false)
-  expect(payload.ships).toHaveLength(2)
-  expect(payload.pending_changes).toHaveLength(1)
-  expect(methods.slice(start)).toEqual(['dock.report'])
-  await expect(page.getByText('已确认舰船: 2 · 待确认差异: 1', {exact: true})).toBeVisible()
-  await expect(page.getByRole('button', {name: '接受 ship:1', exact: true})).toBeVisible()
+  expectLatestPayload(JSON.parse(await readFile((await download.path())!, 'utf8')), latest)
+  expect(await downloadClicks(page)).toBe(1)
+  await expectLedgerUntouched(page, methods, start)
   await page.screenshot({path: info.outputPath('ship-json-export.png'), fullPage: true})
+})
+
+test('scan page saves the latest ship JSON through the file picker without a download', async ({page}, info) => {
+  await installDownloadProbe(page)
+  await installSavePicker(page, 'save')
+  const {instance, latest, methods, button} = await openExportPage(page, info)
+  const start = methods.length
+  await button.click()
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as {__savedFile?: {closed?: boolean}}).__savedFile?.closed))).toBe(true)
+  const saved = await page.evaluate(() => (window as unknown as {__savedFile: {name?: string; text: string}}).__savedFile)
+  expect(saved.name).toMatch(new RegExp(`^${instance}-ships-.*\\.json$`))
+  expectLatestPayload(JSON.parse(saved.text), latest)
+  await expect(page.getByText(`已保存到 ${saved.name}`, {exact: true})).toBeVisible()
+  expect(await downloadClicks(page)).toBe(0)
+  await expectLedgerUntouched(page, methods, start)
+  await page.screenshot({path: info.outputPath('ship-json-picker.png'), fullPage: true})
+})
+
+test('scan page keeps a cancelled save from falling back to a download', async ({page}, info) => {
+  await installDownloadProbe(page)
+  await installSavePicker(page, 'cancel')
+  const {methods, button} = await openExportPage(page, info)
+  const start = methods.length
+  await button.click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as {__pickerCalls: number}).__pickerCalls)).toBe(1)
+  expect(await downloadClicks(page)).toBe(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText(/已保存到/)).toHaveCount(0)
+  await expectLedgerUntouched(page, methods, start)
 })
 
 test('four flat pages preserve per-copy edits and never start a scan on navigation', async ({page}, info) => {
