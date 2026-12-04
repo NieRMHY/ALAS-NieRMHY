@@ -1,5 +1,7 @@
 import {expect, test} from '@playwright/test'
+import {spawnSync} from 'node:child_process'
 import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 import {rpc} from './fleet-helpers'
 import type {Parameters} from '../src/api/generated'
 import type {DockReport} from '../src/api/types'
@@ -221,4 +223,100 @@ test('unresolved copies can confirm a candidate without guessing or changing ano
   await expect(page.getByRole('button', {name: '去重后舰船', exact: true})).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await page.screenshot({path: info.outputPath('ship-data-mobile.png'), fullPage: true})
+})
+
+// Add by MHY, 批量应用待确认差异的浏览器验收：船坞接口直接跑真实 Python 服务，mock 只承载实例与配置。
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+type DockState = {_database?: string} | undefined
+
+/** 调用 dev_tools 的船坞模拟服务，保留返回的数据库状态供下一次请求复用。 */
+function dockCall(action: string, params: Record<string, unknown>, state: DockState) {
+  const run = spawnSync('uv', ['run', '--no-sync', 'python', '-X', 'utf8', '-m', 'dev_tools.mind_calculator_mock'], {
+    cwd: repoRoot, windowsHide: true, encoding: 'utf8', timeout: 60000, maxBuffer: 32 * 1024 * 1024,
+    input: JSON.stringify({action: `dock.${action}`, ...params, state}),
+  })
+  const output = (run.stdout ? JSON.parse(run.stdout) : {}) as {result?: DockReport; state?: DockState; error?: string}
+  if (run.error || run.status || !output.result || output.error)
+    throw new Error(`船坞模拟服务失败：${output.error ?? run.error?.message ?? run.stderr ?? ''}`)
+  return {result: output.result, state: output.state}
+}
+
+test('batch apply sends one revision-bound request and keeps unresolved duplicates pending', async ({page}, info) => {
+  test.setTimeout(180000)
+  const instance = `batch-${info.testId.replace(/[^a-z0-9]/gi, '').slice(-12)}-${info.retry}`
+  await page.goto('/'); await rpc(page, 'instances.create', {name: instance}); await page.goto('about:blank')
+  const card = (name: string, group_type: number, level: number, rarity: string) =>
+    ({name, group_type, level, rarity, base_rarity: rarity, review: false, source: 'manual'})
+  let state: DockState
+  const call = (action: string, params: Record<string, unknown> = {}) => {
+    const output = dockCall(action, {instance, ...params}, state)
+    state = output.state
+    return output.result
+  }
+  const empty = call('report')
+  const saved = call('patch', {revision: empty.revision, changes: [
+    card('杜威', 10102, 100, 'R'), card('杜威', 10102, 100, 'R'), card('独角兽', 20603, 100, 'SR'), card('卡辛', 10103, 100, 'N')]})
+  // 完整船坞扫描才会给出移除建议：这里同时得到未决重复、单卡修改、新增与移除。
+  const staged = call('fixtureScan', {revision: saved.revision, snapshot: {
+    min_level: 1, max_level: 125, reached_bottom: true, filters_clear: true, physical_count: 3, expected_count: 3,
+    updated_at: '2026-12-04 12:00:00',
+    ships: [card('杜威', 10102, 110, 'R'), card('独角兽', 20603, 120, 'SR'), card('标枪', 20121, 90, 'SR')]}})
+  expect(staged.pending_changes.map(row => `${row.operation}:${row.name}`))
+    .toEqual(['resolve:杜威', 'update:独角兽', 'add:标枪', 'remove:卡辛'])
+  const requests: {method: string; params: unknown}[] = []
+  let applied: DockReport | undefined
+  await page.routeWebSocket('**/api/v1/ws*', socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (request.type !== 'request' || !String(request.method).startsWith('dock.')) {server.send(message); return}
+      // 收到即记账：重复写请求不能靠后续响应是否存在来判断。
+      requests.push({method: request.method, params: request.params})
+      try {
+        const output = dockCall(String(request.method).slice(5), request.params ?? {}, state)
+        state = output.state
+        if (request.method === 'dock.applyPending') applied = output.result
+        socket.send(JSON.stringify({v: 1, type: 'response', id: request.id, ok: true, result: output.result}))
+      } catch (error) {
+        socket.send(JSON.stringify({v: 1, type: 'response', id: request.id, ok: false,
+          error: {code: 'INVALID_PARAMS', message: String(error)}}))
+      }
+    })
+    server.onMessage(message => socket.send(message))
+  })
+  await page.goto(`/#/i/${instance}/task/FleetAnalysis?tab=scan`)
+  await expect(page.getByText('新增: 1 · 修改: 1 · 移除: 1 · 匹配待确认: 1', {exact: true})).toBeVisible()
+  const batch = page.getByRole('button', {name: '应用全部可确认差异 (3)', exact: true})
+  await expect(batch).toBeEnabled()
+  const before = requests.length
+  await batch.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  // 预览只列会被整批采纳的 add/update/remove，未决重复不进这份清单。
+  await expect(dialog.locator('.ledger-batch-preview li')).toHaveText(['修改 · 独角兽', '新增 · 标枪', '移除 · 卡辛'])
+  await page.screenshot({path: info.outputPath('dock-batch-preview.png'), fullPage: true})
+  expect(requests).toHaveLength(before)
+  await dialog.getByRole('button', {name: '确认批量应用', exact: true}).click()
+  await expect(dialog).toHaveCount(0)
+  // 确认一次只发一个写请求，且只带预览时记下的实例与两个版本。
+  expect(requests.slice(before).map(request => request.method)).toEqual(['dock.applyPending'])
+  expect(requests[before]!.params).toEqual({instance, revision: staged.revision, pending_revision: staged.pending_revision})
+  await expect(page.getByText('已确认舰船: 4 · 待确认差异: 1', {exact: true})).toBeVisible()
+  await expect(page.getByRole('button', {name: /^应用全部可确认差异/})).toHaveCount(0)
+  const resolve = page.locator('article.ledger-difference')
+  await expect(resolve).toHaveCount(1)
+  await expect(resolve.getByRole('heading')).toHaveText('杜威 · 匹配待确认')
+  const target = page.getByLabel(`目标卡片 ${applied!.pending_changes[0]!.id}`, {exact: true})
+  await expect(target.locator('option')).toHaveCount(4)
+  await expect(page.getByRole('button', {name: `接受 ${applied!.pending_changes[0]!.id}`, exact: true})).toBeDisabled()
+  await page.screenshot({path: info.outputPath('dock-batch-applied.png'), fullPage: true})
+  // 采纳结果落在真实船坞数据里：修改生效、新增入库、移除的卡片消失。
+  await page.getByRole('tab', {name: '我的舰船', exact: true}).click()
+  await expect(page.locator('.fleet-ledger tbody tr')).toHaveCount(4)
+  await expect(page.getByLabel(`等级 · 独角兽 #${applied!.ships.find(ship => ship.name === '独角兽')!.id}`, {exact: true}))
+    .toHaveValue('120')
+  await expect(page.locator(`#ledger-ship-${applied!.ships.find(ship => ship.name === '标枪')!.id}`)).toHaveCount(1)
+  await expect(page.locator('.fleet-ledger')).not.toContainText('卡辛')
+  // 响应落地后仍只有一个写请求：预览到确认之间既没有重试也没有第二次提交。
+  expect(requests.slice(before).map(request => request.method)).toEqual(['dock.applyPending'])
 })

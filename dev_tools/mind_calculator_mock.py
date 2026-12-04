@@ -72,6 +72,11 @@ def dispatch(request):
                         for change in request.get('changes', [])])
             elif action == 'dock.stageImport':
                 result = DockService(configs).stage_import(request['instance'], request['revision'], ships)
+            elif action == 'dock.fixtureScan':
+                # Add by MHY, 端到端夹具：按一次完整扫描暂存差异（生产里只有 DockScan 任务会调用 save_scan），
+                # 让浏览器用例能覆盖只有完整扫描才会出现的移除建议。
+                database.save_scan(request['snapshot'], request['revision'])
+                result = DockService(configs).report(request['instance'])
             elif action == 'dock.review':
                 result = DockService(configs).review(request['instance'], request['revision'],
                     request['pending_revision'], [DockReviewDecision.model_validate(change).model_dump(exclude_unset=True)
