@@ -493,9 +493,8 @@ def same_card(left, right):
     else:
         if left.amount is not None and right.amount is not None and left.amount != right.amount:
             return False
-        confirmed = left.identifier if left.identifier is not None else right.identifier
-        if confirmed is not None and confirmed not in (*left.unconfirmed_identifiers,
-                                                     *right.unconfirmed_identifiers):
+        known, uncertain = (left, right) if left.identifier is not None else (right, left)
+        if known.identifier is not None and known.identifier not in uncertain.unconfirmed_identifiers:
             # 未确认身份的一侧没把该身份列为候选，不能按同一格处理。
             return False
     if (left.comparison_amount is not None and right.comparison_amount is not None

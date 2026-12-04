@@ -112,6 +112,12 @@ class RecognitionTests(unittest.TestCase):
         known = next(card for card in after[0] if card.identifier)
         unconfirmed = replace(known, identifier=None, unconfirmed_identifiers=())
         self.assertFalse(same_card(unconfirmed, replace(known, amount=None)))
+        flagged = replace(known, amount=None, unconfirmed_identifiers=(known.identifier,))
+        for a, b in ((flagged, unconfirmed), (unconfirmed, flagged)):
+            self.assertFalse(same_card(a, b))
+        candidate = replace(unconfirmed, unconfirmed_identifiers=(known.identifier,))
+        self.assertTrue(same_card(flagged, candidate))
+        self.assertTrue(same_card(candidate, flagged))
 
     def test_live_glowing_item_remains_the_same_card(self):
         first, second = [StorageCard((0, 0, 128, 128), load_image(str(FIXTURES / f'live_glow_{n}.png')))
