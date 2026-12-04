@@ -602,18 +602,21 @@ class AzurLaneAutoScript:
             if device is None:
                 from module.device.platform import Platform
                 device = Platform(self.config, connect=False)
-            self._emulator_op_with_timeout(
+            started = self._emulator_op_with_timeout(
                 partial(device.emulator_start, deep=False, failures=0),
                 timeout=RESTART_EMULATOR_OP_TIMEOUT,
                 operation_name='模拟器启动',
             )
-            logger.info('[Alas] 模拟器重启完成')
             if 'device' in self.__dict__:
                 try:
                     self.device.release_resource()
                 except Exception:
                     pass
                 del_cached_property(self, 'device')
+            if started is False:
+                logger.warning('[Alas] 冷却结束后模拟器启动失败，交由 Restart 继续恢复')
+                return False
+            logger.info('[Alas] 模拟器已上线' if started is True else '[Alas] 已发出启动命令，待设备重新连接')
             self.consecutive_adb_offline = 0
             self.consecutive_game_not_running = 0
             self.last_emulator_restart_time = time.monotonic()

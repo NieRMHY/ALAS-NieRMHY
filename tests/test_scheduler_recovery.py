@@ -80,6 +80,22 @@ class TestSchedulerRecovery(unittest.TestCase):
         script._try_restart_emulator.assert_not_called()
         script.config.task_call.assert_not_called()
 
+    def test_cooldown_start_failure_preserves_offline_counters(self):
+        script = self.make_script()
+        script.consecutive_adb_offline = 3
+        script.consecutive_game_not_running = 2
+        last_restart = script.last_emulator_restart_time
+        device = script.device
+        device.emulator_start.return_value = False
+
+        self.assertIs(script._start_emulator_after_logged_in_elsewhere(), False)
+
+        device.emulator_start.assert_called_once_with(deep=False, failures=0)
+        device.release_resource.assert_called_once_with()
+        self.assertEqual(script.consecutive_adb_offline, 3)
+        self.assertEqual(script.consecutive_game_not_running, 2)
+        self.assertEqual(script.last_emulator_restart_time, last_restart)
+
     def test_task_errors_stop_before_recovery_when_disabled(self):
         errors = (
             GameNotRunningError, GameStuckError, GameTooManyClickError,
