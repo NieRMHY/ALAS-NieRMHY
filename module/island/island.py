@@ -228,12 +228,12 @@ ISLAND_ITEM_CN_NAMES = {
     'cutlery': '刀叉餐具', 'leather': '皮革', 'boot': '靴子', 'peanut_oil': '花生油',
     'paper': '纸张', 'notebook': '记事本', 'chair_desk': '桌椅', 'ink_cartridge': '墨盒',
     'charcoal_brush': '炭笔', 'cable': '电缆', 'cloth': '布料', 'rope': '绳索',
-    'battery': '蓄电池', 'chemicals': '硫酸', 'gunpowder': '火药', 'Raw': '自然之木',
+    'battery': '蓄电池', 'chemicals': '硫酸', 'gunpowder': '火药',
     'shepherd_purse': '荠菜干', 'spring_bouquet': '春季花束', 'summer_bouquet': '夏季花束',
     'autumn_bouquet': '秋季花束', 'jasmine_oil': '茉莉精油',
     'plum_blossom_sachet': '梅花香包', 'winter_bouquet': '冬季花束',
-    'choice_wooden_barrel': '精选木桶', 'clock': '钟表', 'chemicals': '硫酸', 'gloves': '手套',
-    'aroma_sachet': '香囊', 'gunpowder': '火药', 'ornamental_painting': '装饰画',
+    'choice_wooden_barrel': '精选木桶', 'clock': '钟表', 'gloves': '手套',
+    'aroma_sachet': '香囊', 'ornamental_painting': '装饰画',
 }
 
 class Island(SelectCharacter):
