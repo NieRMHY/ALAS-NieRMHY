@@ -1,9 +1,9 @@
 import {useEffect, useRef, useState} from 'react'
 import type {ChangeEvent} from 'react'
-import {api} from '../api/client'
+import {api, ApiError} from '../api/client'
 import type {DockReport, LedgerDifference} from '../api/types'
 import {useApp, useConnection} from '../app/context'
-import {ErrorBox, Loading} from '../components/ui'
+import {ErrorBox, Loading, Modal} from '../components/ui'
 import type {MindShip} from '../mind/types'
 import type {UiKey} from '../i18n'
 import {useFleetPreference} from '../fleet-tech/preferences'
@@ -11,6 +11,19 @@ import type {Parameters} from '../api/generated'
 
 // Add by MHY, 移植 upstream_nanoda：船坞扫描可额外读取基础属性/技能等级，并支持整船替换。
 type DockConfigureParams = Parameters['dock.configure'] & {scan_attributes?: boolean; scan_skills?: boolean; overwrite_scan?: boolean}
+// dock.applyPending 由后端生成契约后进入 Parameters；生成前用局部描述调用，生成后自然收敛。
+type DockApplyPendingParams = {instance: string; revision: string; pending_revision: string}
+const requestApplyPending = (params: DockApplyPendingParams) =>
+  (api as unknown as {request: (method: 'dock.applyPending', params: DockApplyPendingParams) => Promise<DockReport>})
+    .request('dock.applyPending', params)
+
+/** 批量应用的预览：只有 add/update/remove 会被整批采纳，resolve 需要逐条指定目标卡片。 */
+export function pendingBatch(changes: LedgerDifference[]) {
+  const counts = {add: 0, update: 0, remove: 0, resolve: 0}
+  for (const item of changes) counts[item.operation] += 1
+  const applicable = changes.filter(item => item.operation !== 'resolve')
+  return {counts, applicable, batchCount: applicable.length}
+}
 
 const operationLabels = {
   add: 'analysis.operationAdd', update: 'analysis.operationUpdate',
@@ -36,9 +49,12 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
   const [overwrite, setOverwrite] = useFleetPreference<boolean>(instance, 'scan.overwrite', false)
   const [savedPath, setSavedPath] = useState('')
   const [targets, setTargets] = useState<Record<string, string>>({}), [removal, setRemoval] = useState('')
-  useEffect(() => {setTargets({}); setRemoval('')}, [report?.pending_revision])
+  // 批量应用的预览版本：确认前若待确认差异换了版本，弹窗自动作废，不提交未预览的差异。
+  const [batchRevision, setBatchRevision] = useState<string | null>(null)
+  useEffect(() => {setTargets({}); setRemoval(''); setBatchRevision(null)}, [report?.pending_revision])
   const current = instances.find(item => item.name === instance), scanning = current?.status === 'running' && ['DockScan', 'dock_scan'].includes(current.currentTask ?? '')
   const pending = report?.pending_changes ?? [], safe = safeScanChanges(pending)
+  const {counts, applicable, batchCount} = pendingBatch(pending)
   const reading = report?.pending_read
   const disabled = locked || connection !== 'ready' || !report
   const startReason = pending.length ? ui('analysis.pendingBlock') : !current || current.status === 'running' || current.status === 'updating' ? ui('mind.scanRunning') : current.region && current.region !== 'cn' ? ui('mind.scanUnsupported') : ''
@@ -105,6 +121,20 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
       publish(await api.request('dock.stageImport', {instance, revision: report!.revision, ships})); setProgress(ui('analysis.received'))
     })
   }
+  async function applyPending() {
+    if (!report?.pending_revision || report.pending_revision !== batchRevision) {setBatchRevision(null); return}
+    const pendingRevision = batchRevision
+    setBatchRevision(null)
+    await action(async () => {
+      try {
+        publish(await requestApplyPending({instance, revision: report.revision, pending_revision: pendingRevision}))
+      } catch (error) {
+        // 版本冲突（数据或待采纳差异已变）时重新读取一次，界面换成最新的差异再让人确认。
+        if (error instanceof ApiError && error.code === 'CONFLICT') publish(await api.request('dock.report', {instance}))
+        throw error
+      }
+    })
+  }
   async function review(accept: boolean, items: LedgerDifference[]) {
     await action(async () => {
       publish(await api.request('dock.review', {instance, revision: report!.revision, pending_revision: report!.pending_revision!, decisions: items.map(item => ({id: item.id, accept, ...(accept && item.operation === 'resolve' ? {ship_id: targets[item.id] === 'new' ? null : Number(targets[item.id])} : {})}))}))
@@ -139,7 +169,19 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
     <section className="mind-panel"><h2>2. {ui('analysis.progress')}</h2><p role="status">{scanning ? ui('mind.scanInProgress') : pending.length ? ui('analysis.received') : reading ? ui('analysis.readSaved') : progress || ui('analysis.empty')}</p><p>{ui('analysis.readCount')}: {reading?.observed_count ?? '—'} · {ui('analysis.review')}: {reading?.review_count ?? '—'} · {ui(reading?.complete ? 'analysis.complete' : 'analysis.partial')}</p>{reading && <p>{ui('analysis.time')}: {reading.updated_at} · {reading.source}</p>}<p>{ui('analysis.confirmedCount')}: {report?.ships.length ?? 0} · {ui('analysis.pendingCount')}: {pending.length}</p></section>
     <section className="mind-panel"><h2>3. {ui('analysis.pending')}</h2><p>{ui('analysis.pendingHint')}</p>
       <p>{Object.entries(operationLabels).map(([operation, label]) => `${ui(label)}: ${pending.filter(item => item.operation === operation).length}`).join(' · ')}</p>
-      <div className="mind-toolbar"><button className="button primary" disabled={disabled || !safe.length} onClick={() => void review(true, safe)}>{ui('analysis.safeAccept')} ({safe.length})</button><button className="button secondary" disabled={disabled || !pending.length} onClick={() => void review(false, pending)}>{ui('analysis.rejectAll')}</button></div>
+      <div className="mind-toolbar">
+        {/* 有移除建议时单条采纳仍要二次确认；批量应用要先把整批差异预览一遍再提交。 */}
+        {counts.remove > 0 && <button type="button" className="button secondary" disabled={disabled} onClick={() => setBatchRevision(report?.pending_revision ?? null)}>{ui('analysis.applyPending')} ({batchCount})</button>}
+        <button className="button primary" disabled={disabled || !safe.length} onClick={() => void review(true, safe)}>{ui('analysis.safeAccept')} ({safe.length})</button><button className="button secondary" disabled={disabled || !pending.length} onClick={() => void review(false, pending)}>{ui('analysis.rejectAll')}</button>
+      </div>
+      {batchRevision !== null && batchRevision === report?.pending_revision && <Modal title={ui('analysis.applyPending')} onClose={() => setBatchRevision(null)}>
+        <p>{ui('analysis.applyPendingHint')}</p>
+        <p>{ui('analysis.operationAdd')} {counts.add} · {ui('analysis.operationUpdate')} {counts.update} · {ui('analysis.operationRemove')} {counts.remove}</p>
+        <ul className="ledger-batch-preview" aria-label={ui('analysis.applyPending')}>
+          {applicable.map(item => <li key={item.id}>{ui(operationLabels[item.operation])} · {item.name || item.id}{item.kind === 'ship' ? '' : ` · ${ui(item.kind === 'technology' ? 'analysis.technologyKind' : 'analysis.nationKind')}`}</li>)}
+        </ul>
+        <div className="multi-options"><button className="button" onClick={() => setBatchRevision(null)}>{ui('common.cancel')}</button><button className="button danger" disabled={disabled} onClick={() => void applyPending()}>{ui('analysis.confirmApplyPending')}</button></div>
+      </Modal>}
       {!pending.length && <p>{ui('analysis.noPending')}</p>}
       {pending.map(item => <article className="ledger-difference" key={item.id}><h3>{item.name || ui(item.kind === 'technology' ? 'analysis.technologyKind' : item.kind === 'nation' ? 'analysis.nationKind' : 'analysis.shipKind')} · {ui(operationLabels[item.operation])}</h3><p>{ui('analysis.before')}: {text(item.before)}</p><p>{ui('analysis.after')}: {text(item.after)}</p>
         {item.operation === 'resolve' && <label>{ui('analysis.target')}<select aria-label={`${ui('analysis.target')} ${item.id}`} disabled={disabled} value={targets[item.id] ?? ''} onChange={e => setTargets({...targets, [item.id]: e.target.value})}><option value="">{ui('analysis.chooseTarget')}</option><option value="new">{ui('analysis.addAsNew')}</option>{item.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name} #{candidate.id} · Lv.{candidate.level}</option>)}</select></label>}

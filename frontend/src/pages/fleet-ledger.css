@@ -24,6 +24,7 @@
 
 /* Add by MHY, 移植 upstream_nanoda：角色卡视图、星级/好感徽标与批量操作。 */
 .ledger-view-toggle { display: inline-flex; gap: 4px; margin-left: auto; }
+.ledger-batch-preview { max-height: 220px; overflow: auto; margin: 8px 0; padding-inline-start: 18px; font-size: 12px; line-height: 1.7; }
 .ledger-batch-delete { color: var(--theme-danger); }
 .fleet-ledger, .ledger-edit-modal { -webkit-user-select: none; user-select: none; }
 .fleet-ledger input, .fleet-ledger textarea { -webkit-user-select: text; user-select: text; }

@@ -192,6 +192,8 @@ export interface Results {
   'dock.importLegacy': DockReport
   'dock.patch': DockReport
   'dock.review': DockReport
+  // Add by MHY, 移植 upstream_nanoda：批量应用全部可确认的待定差异。
+  'dock.applyPending': DockReport
   'dock.stageImport': DockReport
   'mind.catalog': MindCatalog
   'fleetTech.catalog': FleetTechCatalog
