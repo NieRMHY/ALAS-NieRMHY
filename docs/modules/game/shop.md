@@ -23,7 +23,7 @@
 
 ### 不负责
 
-- 大世界港口商店与明石商店的识别购买（`module/os_shop`），由其自身任务控制器负责。
+- 大世界港口商店与明石商店的识别购买（`module/os_shop`），由其自身任务控制器负责。港口商店用 `PortShopItemGrid` 按商品名查固定单价（`PORT_SHOP_PRICES`，来自 `world_newshop_data.json`，每份 1 件、库存另由计数器 OCR 识别），不再依赖图标匹配与价格 OCR ——「批量购买」会遮挡末行的价格与货币图标；查不到单价的商品记警告并跳过，明石商店仍走原识别路径。
 - 宿舍计划商店（`module/private_quarters`，复用本系统模式但独立实现）。
 - 页面跳转图谱与导航路径（`module/ui`），本模块只调用 `ui_ensure()`/`ui_goto()`。
 - 过滤字符串的配置定义、迁移与生成（`module/config`）。

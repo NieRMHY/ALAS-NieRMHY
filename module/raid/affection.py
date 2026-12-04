@@ -25,6 +25,13 @@ OIL_WIN_THRESHOLD = 10
 class RaidAffectionRun(RaidScuttleRun):
     """共斗刷好感主循环，牺牲一侧舰船速刷 D 评价，为目标侧累计好感。"""
 
+    # Add by MHY, 好感任务复用沉船基类，但保留自身战斗行为：准备页不再额外确认自律关闭、
+    # 潜艇按用户配置召唤、武器释放仍由本类的沉船专用实现统一关闭，EX 照旧强制召唤潜艇。
+    combat_submarine_auto_call = False
+    combat_switch_to_manual_allowed = True
+    combat_weapon_release_disabled_modes = ()
+    raid_force_ex_submarine = True
+
     # Add by MHY, 上场评价为正常结算待石油校验，及上场前石油值
     _pending_normal_end = False
     _oil_prev = None

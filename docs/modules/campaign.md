@@ -556,6 +556,8 @@ stateDiagram-v2
 - 国服、国际服、日服和台服共用 `campaign/event_20261022_cn/` 的 T1–T6 与 SP，地图、机制配置和战斗策略采用 Lme 上游实现。EX 不在自动刷图范围内。
 - T1–T3 属于上篇、T4–T6 属于下篇，SP 使用独立分区。活动基类沿用 `page_sp` 和 20241219 四分区导航；关卡没有普通／困难模式切换。`stage_name.py` 保留 T 关名，并支持与同类活动一致的 A/SP 数字别名及 A/B 日常关卡转换。
 - 活动剧情工具同样使用 `page_sp` 作为本期活动入口，到达后通过左下角模式开关进入剧情模式；上下篇作战页和剧情页共用 `S.P.` 页面标识。
+
+活动剧情模块按「入口分流 + 共用流程」拆成三层：`module/eventstory/eventstory_base.py` 提供导航、状态检测、推进循环与战斗跳过（`allow_event_battle_kill_game` 决定剧情战是重启跳过还是正常结算）；`module/eventstory/eventstory.py` 从 `page_campaign_menu` 的共用活动入口进入，按实际落地页分流到真理学院、常规活动页或 SP 页，落到 `page_coalition`/`page_raid` 时明确警告并停止，不再依赖配置里记录的活动名猜页面；活动专属差异（如真理学院的 `coalition_ensure_mode` 与多列剧情按钮模板匹配）放独立文件，见 `eventstory_20261124.py`。台服仍走共用基础流程。
 - T 关启用移动精英与舰队步数限制，精英移动回合为 `(2,)`，通过 `MAP_SIREN_HAS_BOSS_ICON_SMALL` 识别小型橙色图标。SP 关闭移动精英和舰队步数限制，通过 `MAP_SIREN_TEMPLATE = ['TempestaGhostBoss02']` 引用上游 GIF 模板，精英位置由通用地图识别流程确认。
 - 台服于 2026-10-29 开启本期活动，与国服共用现有地图；已结束的台服自选复刻从活动候选中移除。
 - 活动名称以 `campaign/Readme.md` 登记表为准，英文为 “Tempesta and the Corridor of Fog”；配置生成器同步各服活动候选和五种语言的名称。

@@ -310,6 +310,8 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
     Attributes:
         _raid_has_oil_icon: 当前突袭活动是否显示油量图标（property，默认 False）。
     """
+    raid_force_ex_submarine = True
+
     @property
     def _raid_has_oil_icon(self):
         """
@@ -378,7 +380,8 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
                 continue
             if self.handle_combat_low_emotion():
                 continue
-            if self.appear_then_click(BATTLE_PREPARATION, offset=(30, 20), interval=2):
+            if (self.combat_preparation_auto_ready(auto) and
+                    self.appear_then_click(BATTLE_PREPARATION, offset=(30, 20), interval=2)):
                 continue
             if self.handle_combat_automation_confirm():
                 continue
@@ -478,7 +481,8 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
             Fleet_FleetOrder='fleet1_all_fleet2_standby'
         )
 
-        if mode == 'ex':
+        force_ex_submarine = mode == 'ex' and self.raid_force_ex_submarine
+        if force_ex_submarine:
             backup = self.config.temporary(
                 Submarine_Fleet=1,
                 Submarine_Mode='every_combat'
@@ -489,7 +493,7 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
         self.raid_enter(mode=mode, raid=raid)
         self.combat(balance_hp=False, expected_end=self.raid_expected_end)
 
-        if mode == 'ex':
+        if force_ex_submarine:
             backup.recover()
 
         logger.hr('突袭结束')
@@ -514,7 +518,8 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
             Fleet_FleetOrder='fleet1_all_fleet2_standby'
         )
 
-        if mode == 'ex':
+        force_ex_submarine = mode == 'ex' and self.raid_force_ex_submarine
+        if force_ex_submarine:
             backup = self.config.temporary(
                 Submarine_Fleet=1,
                 Submarine_Mode='every_combat'
@@ -532,7 +537,7 @@ class Raid(MapOperation, RaidCombat, CampaignEvent):
         self.raid_enter(mode=mode, raid=raid)
         self.combat(balance_hp=False, expected_end=self.raid_expected_end)
 
-        if mode == 'ex':
+        if force_ex_submarine:
             backup.recover()
 
         logger.hr('突袭结束')

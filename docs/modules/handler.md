@@ -156,6 +156,9 @@ flowchart TD
 
 `InfoHandler.story_skip(drop=None, *, click_interval=2, prefer_skip=False)` 可由领域处理器调整重试间隔和对话跳过策略。大世界 `MapEventHandler` 对所有大世界任务使用 0.5 秒间隔、实例独立计时器及 `prefer_skip=True`；无选项对话点击右上角 `STORY_SKIP`，不修改 `os_init()` 设置的全局剧情配置。游戏世界剧情把选项步骤标为重要步骤，跳过会停在这些选项；快速路径仍逐帧检测选项，在 0.3 秒稳定确认后选择，显式 `STORY_OPTION`、跳过确认弹窗及卡死保护继续生效。大世界之外的通用处理器保留原配置和间隔，领奖界面的空白关闭保持原行为。
 
+<!-- Add by MHY, 移植上游强制推进不可跳过的对话。 -->
+最近两次点击记录都是 `STORY_SKIP`（`_continuous_story_skip()`）说明跳过没生效时，非 `Island` 任务改点画面中央的 `STORY_SKIP_CENTER` 推进不可跳过对话；`Island` 任务保持原行为，避免岛屿剧情点到错误位置。
+
 `story_skip()` 按优先级处理四类画面：剧情确认弹窗（`story_popup_timeout` 窗口内）、黑底纯文字对话（`STORY_LETTERS_ONLY`）、剧情选项（三套峰值检测适配旧版/新版大白色/右侧白色三种样式）、关闭按钮。选项选择支持 `STORY_OPTION` 指定序号；大世界塞壬装置由 `_identify_siren_device_option()` 按选项数量与跨任务配置识别。每次剧情点击后清空设备点击记录，防止不同剧情段复用同一按钮名触发 `GameTooManyClickError`，卡死改由 `_story_option_click` 连续计数兜底。
 
 ## 7. 调用关系

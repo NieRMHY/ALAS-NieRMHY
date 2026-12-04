@@ -271,6 +271,11 @@ record()  ← 与 update 成对：同一计算时刻的 Value + 完整 Record + 
 <!-- Add by MHY, 本地好感任务与上游单场结果统一去重。 -->
 连战刷好感保留本地三队流程：第 1/2 队各扣一场基础心情、明确 S/A/B 后各累计一次 1/16 好感，第 3 队为牺牲编队，不记录心情或好感。每场都重置结果、自动/手动检查与好感去重标记；第 2/3 队沿用 `Fleet2Mode`，第 3 队手操时禁止释放武器，皮肤识别继续复用公共战斗模块。专用 `SCUTTLE_CONFIRM` 与活动奖励确认通过公共重新入场循环处理，不因超时制造战败，也不把自律运行当作 S 评价。
 
+<!-- Add by MHY, 移植上游沉船手操口径。 -->
+沉船任务（连战刷好感、共斗好感）选 `stand_still` / `drag_right` 时走专用控制路径：准备页必须先正向识别到 `AUTOMATION_OFF` 才出击（`combat_preparation_auto_ready()`），且不通过 `AUTOMATION_SWITCH` 主动切换；战中 `handle_combat_controls()` 只确认手操摇杆已出现，不回切自律（这两条由 `combat_switch_to_manual_allowed=False` 打开）。`drag_right` 由 `combat_joystick_drag()` 借 `live_drag()` 保持单个触点并水平拖到右侧，ADB/Hermit 没有持续按住能力时借用 MaaTouch；结算页、离开战斗或任一次点击都会释放该触点。`stand_still_in_the_middle` / `hide_in_bottom_left` / `hide_in_upper_left` 由 `combat_weapon_release_disabled_modes` 豁免鱼雷与空袭释放，避免击沉来撞的敌舰。潜艇召唤统一走 `combat_submarine_mode()`：沉船在 `Submarine.Fleet` 有配置且 `Submarine.AutoSearchMode=sub_auto_call` 时按每战召唤，否则沿用 `Submarine.Mode`。
+
+共斗好感复用沉船基类但保留自身口径：`combat_submarine_auto_call=False`、`combat_switch_to_manual_allowed=True`、`combat_weapon_release_disabled_modes=()`、`raid_force_ex_submarine=True`，准备页与战中行为仍按 `RaidAffection` 原规则，EX 照旧强制召唤潜艇。
+
 「真理学院的转校生」沿用这套流程：用「连战刷好感」任务的困难关卡和多队模式，先在游戏中配好前两支受益队及第三支牺牲队。简单只有一场，普通只有两场；SP 和 EX 分别有四、五场，不等同三队循环。国服、日服及国际服按各自活动列表刷新，活动页不显示油量，出击前在战役菜单检查石油下限。
 
 主线/活动图的本地好感计数从基础扣减入口移至 `combat_result_record()`：只有明确 S/A/B 且本场尚未确认战败才累计，评价页与经验页共用 `affection_recorded`，A/B 的额外心情在好感记录后扣减。门槛使用实际账本的恢复下限，公共模式读取共享账本；达标后仍打完整图，再由运行器暂停。共斗刷好感保持出击即累计的独立规则；连战/共斗在无视心情模式下仍可依据手动配置的心情门槛追踪好感，无需恢复相位校准；`triggered_normal_end` 保留到战后登记油耗复核，下一场入口才清空，通用 S/A/B 与共斗专用成功布局均可提供该信号。
@@ -369,7 +374,7 @@ stateDiagram-v2
 | `Submarine.Mode` | 选项 | `do_not_use` | do_not_use / hunt_only / boss_only / hunt_and_boss / every_combat / advanced |
 | `Submarine.AdvancedConfig` | YAML textarea | 内置示例 | 进阶规则：ammo/support/range/rules |
 | `Submarine.AutoSearchMode` | 选项 | `sub_standby` | 自律寻敌中潜艇待命/自动召唤（写入游戏内设置） |
-| `Fleet.Fleet{1,2}Mode` | 选项 | `combat_auto` | combat_auto / combat_manual / stand_still_in_the_middle / hide_in_bottom_left / hide_in_upper_left |
+| `Fleet.Fleet{1,2}Mode` | 选项 | `combat_auto` | combat_auto / combat_manual / stand_still_in_the_middle / hide_in_bottom_left / hide_in_upper_left；沉船任务另开放 stand_still（原地不动）与 drag_right（按住右移） |
 | `Fleet.FleetOrder` | 选项 | `fleet1_mob_fleet2_boss` | 情绪预检时按此拆分两队的战斗数 |
 | `Campaign.UseFleetLock` | bool | true | 锁定编队；为 true 时禁用 `hp_balance` |
 | `Campaign.Use2xBook` | bool | false | 双倍经验书：情绪单场扣减 2 → 4 |
@@ -432,7 +437,7 @@ stateDiagram-v2
 - **新增暂停/退出按钮皮肤**：用 `dev_tools.button_extract` 提取资源到 `module/combat_ui/assets.py`（生成产物，勿手改），在 `is_combat_executing()` / `handle_combat_quit()` 添加匹配分支，并在分支注释说明放置顺序的原因（相近外观必须先查颜色冲突者）。
 - **新增潜艇模式**：扩展 `Submarine.Mode` 选项 → 在 `SubmarineCall.handle_submarine_call()` 定义行为 → 如需地图上下文，在 `module/map/submarine.py` 接入并在 `Fleet._submarine_mode()` 返回对应模式字符串。
 - **新增情绪控制档位**：`DIC_LIMIT` 加阈值 → `argument.yaml` 的 `Fleet*Control` 选项补齐 → 运行 `uv run -m module.config.config_updater` → 补 `module/config/i18n/*.json` 五语翻译。
-- **新增手动走位模式**：`CombatManual` 加一个 `handle_combat_stand_still_*` 并在 `handle_combat_manual()` 挂入；`Fleet_*Mode` 选项同步。
+- **新增手动走位模式**：`CombatManual` 加一个 `handle_combat_stand_still_*` 并在 `handle_combat_manual()` 挂入；`Fleet_*Mode` 选项同步。需要在战中保持触点的模式（如 `drag_right`）用 `combat_joystick_drag()` 的上下文管理器实现，由 `handle_combat_controls()` 消费；站位类模式同时登记进 `SCUTTLE_NO_WEAPON_MODES` 以免误放武器。
 - 规则引擎（`submarine_advanced.py`）保持纯数据：新条件类型必须同时补 `tests/test_submarine_advanced.py` 的非法输入用例。
 
 ## 16. 修改注意事项

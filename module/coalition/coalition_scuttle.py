@@ -6,6 +6,7 @@
 from module.coalition.assets import *
 from module.coalition.combat import CoalitionCombat
 from module.coalition.coalition import Coalition
+from module.combat.combat_manual import SCUTTLE_NO_WEAPON_MODES
 from module.exception import CampaignEnd, ScriptEnd, ScriptError
 from module.logger import logger
 from module.notify import handle_notify, notify_title
@@ -21,6 +22,10 @@ class CoalitionScuttleCombat(CoalitionCombat):
     triggered_normal_end = False
     _is_sacrifice_fleet = False
     _affection_recorded = False
+    # 沉船默认关闭自律、允许自动召唤潜艇，并为站位手操模式豁免武器释放。
+    combat_submarine_auto_call = True
+    combat_switch_to_manual_allowed = False
+    combat_weapon_release_disabled_modes = SCUTTLE_NO_WEAPON_MODES
 
     def coalition_emotion_reduce(self):
         # Add by MHY, 两个受益编队各扣一场基础心情，牺牲编队不记账。
@@ -45,9 +50,9 @@ class CoalitionScuttleCombat(CoalitionCombat):
             emotion_reduce=emotion_reduce, fleet_index=fleet_index, battle=battle,
             expected_end=expected_end, shipwreck_reduce=False)
 
-    def coalition_combat(self):
+    def coalition_combat(self, auto='combat_auto'):
         self.battle_count = 0
-        self.combat_preparation(emotion_reduce=False)
+        self.combat_preparation(emotion_reduce=False, auto=auto)
 
         try:
             while True:
@@ -138,7 +143,7 @@ class CoalitionScuttleRun(Coalition, CoalitionScuttleCombat):
             raise ScriptEnd
 
         self.enter_map(event=event, stage=stage, mode=fleet)
-        self.coalition_combat()
+        self.coalition_combat(auto=self.config.Fleet_Fleet1Mode)
 
     def triggered_stop_condition(self, oil_check=False, pt_check=False, coin_check=False):
         """

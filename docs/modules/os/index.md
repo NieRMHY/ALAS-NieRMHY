@@ -129,8 +129,8 @@ flowchart BT
 | `stronghold.py` | `OpsiStronghold` | `os_stronghold` / `run_stronghold` | 塞壬要塞（双舰队/潜艇配合攻坚） |
 | `archive.py` | `OpsiArchive` | `os_archive` | 档案坐标购买与清理（延迟到周三） |
 | `month_boss.py` | `OpsiMonthBoss` | `clear_month_boss` | 月度 Boss（适应性预检查 203/203/156） |
-| `explore.py` | `OpsiExplore` | `os_explore` | 每月开荒（逐区解锁，失败重试后抛 `GameStuckError`） |
-| `explore_cleanup.py` | `OpsiExploreCleanup` | `os_explore_cleanup` | 普通海域事件补扫（开荒完成后按原顺序补查，使用独立月度断点） |
+| `explore.py` | `OpsiExplore` | `os_explore` | 每月开荒（逐区解锁、港口重进重试、末尾重打队列，仍打不通的海域本月跳过并写入 `skipped`） |
+| `explore_cleanup.py` | `OpsiExploreCleanup` | `os_explore_cleanup` | 普通海域事件补扫（开荒完成后按原顺序补查、跳过本月未打通海域，使用独立月度断点） |
 | `cross_month.py` | `OpsiCrossMonth` | `os_cross_month(_end)` | 等到重置前 10 分钟抢清每日 |
 | `fleet_auto_change.py` | `OpsiFleetAutoChange` | `run()` | 练级队列轮换舰队 |
 | `task_context.py` | 上下文管理器 | —— | 代理任务的临时身份与延迟请求（见下） |
@@ -343,9 +343,12 @@ OCR：行动力面板 / 黄币 / 紫币 ──▶ 决策（智能调度状态机
 
 - 进度状态全部持久化在配置文件：`OpsiExplore_LastZone`、`OpsiExploreCleanup_State`、智能调度的状态键（`_get_smart_scheduling_state_value`，存于配置而非内存，防进程重启丢账）、各任务 `NextRun/LastRun`。
 - 地图事件续查记录保存在隐藏配置 `OpsiHazard1Leveling.OpsiHazard1Leveling.PendingMapEvent`（`MapEventResumeMixin` 维护）：看到明石/扫描装置、开始购买或装置提交物品后的自律之前写入，记录服务器、重置周期、海域、事件类型、格子、装置模式/是否已提交物品/剩余自律次数与当时舰队。购买或装置后续自律真正完成后才清除；卡死重启、进程中断保留记录，侵蚀一下一轮优先续查。服务器、重置周期、海域、事件类型/格子不符即作废；「已提交物品」按剩余次数补自律（敌人模式共 3 次、资源模式 1 次），不要求对应事件再次完成。
+<!-- Add by MHY, 移植上游开荒重打队列。 -->
+- 每月开荒的单海域清理收在 `explore_normal_zone_with_port_retry()`：进图清理后仍未解锁安全海域时，回最近碧蓝港口重进自律一次，返回 `cleared` / `locked` / `uncleared`。未打通的海域先进 `deferred`，主顺序走完后按 `retry`（`stage`/`queue`/`locked`/`failed`/`progressed`）在末尾多轮重打；本轮有新打通的海域时复查此前锁定的海域，直到无可推进，剩余海域写入本月 `skipped` 并只记一行警告。进度只按「已走过且不在 deferred/skipped/retry 中」的海域计，不再按遍历次数累加。
 - 特殊海域续接记录保存在 `OpsiAbyssal.Storage.Storage.AbyssalResume` 与 `OpsiObscure.OpsiObscure.ResumeState`：进入海域并开始操作前写入，确认退出或 Boss 清除后才清除；服务器、重置周期、海域不符即作废。断点只用于恢复进度，不作为海域类型证据：画面认不出深渊时，完整断点只用来判断「值不值得保留现场」。深渊每阶段只有一次续接，重启两次仍无法推进时按原流程退出，不无限重试。
 - “普通海域事件补扫”是独立任务 `OpsiExploreCleanup`，使用自己的 `Scheduler.Enable`、`Progress` 和 `State`。初始化游戏前检查 `OpsiExplore.ExploreProgress` 是否为 `已完成百分之100.00`，已有开荒月度标记时还检查月份，避免沿用上月完成状态；不满足则提示重新运行每月开荒并延期。每月开荒完成后只唤起已启用的补扫任务，不在开荒任务内部执行补扫。
 - 补扫按原开荒顺序严格进入普通海域（`DANGEROUS`），不选择或刷新安全海域（`SAFE`）。每张图先全图识别，再处理地图事件并逐队检查雷达；找到一种事件后仍检查其他舰队。沿用现有事件及战斗逻辑，不使用侵蚀一的固定坐标挪队。进入同一海域也重新确认类型，不把“当前海域相同”当作已经进入目标地图。
+- 补扫顺序在生成时排除本月跳过海域：`get_skipped_explore_zones()` 同时读取每月开荒与智能开荒本月 `skipped`，旧月份的跳过记录不影响新月份。
 - 补扫状态保存月份、原始顺序、下一海域索引和尝试次数，成功退出当前图才推进断点。中途异常重启后重新尝试未完成海域，完成后继续后续海域；旧 `attempts >= 3` 也可直接续扫，无需手动清零。尝试次数仅作诊断，实际异常仍交给调度器按 `Error.TaskRestartLimit` 处理重启和连续失败延期。独立任务与智能调度代理共用此恢复规则，智能调度仍每轮只补扫一张图。本月完成后延迟到下次重置；跨月先清除补扫自己的旧进度。旧开关和旧补扫断点通过配置迁移进入独立任务；开荒自身的月度标记不会被当成补扫进度。
 - `OSStatus._last_yellow_coins` 内存缓存仅作 OCR 失败降级。
 - 代理上下文（`_opsi_task_context`）存活于一次任务调用栈，退出即恢复——它刻意不持久化，防止代理身份泄漏到下一个任务。
