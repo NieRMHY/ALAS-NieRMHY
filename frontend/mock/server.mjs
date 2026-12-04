@@ -11,6 +11,7 @@ import { createMockState, fail } from './state.mjs'
 const ICON_DIRS = {
   '/research-items/': ['../../assets/stats/research_items/', '../../assets/stats_basic/'].map(relative => fileURLToPath(new URL(relative, import.meta.url))),
   '/opsi-items/': ['../../assets/stats/opsi_reward_items/', '../../assets/stats/opsi_items/'].map(relative => fileURLToPath(new URL(relative, import.meta.url))),
+  '/storage-items/templates/': [fileURLToPath(new URL('../../assets/cn/storage_item/', import.meta.url))],
   '/storage-items/': [fileURLToPath(new URL('../../assets/stats/', import.meta.url))],
 }
 

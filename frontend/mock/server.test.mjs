@@ -3,6 +3,18 @@ import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
 import { createMockServer } from './server.mjs'
 
+it('仓库模板从包内目录返回 PNG', async () => {
+  const mock = createMockServer()
+  mock.server.listen(0, '127.0.0.1')
+  try {
+    await once(mock.server, 'listening')
+    const response = await fetch('http://127.0.0.1:' + mock.server.address().port + '/storage-items/templates/TEMPLATE_COGNITIVE_CHIPS_II.png')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/png')
+    expect([...new Uint8Array(await response.arrayBuffer()).slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
+  } finally {await mock.close()}
+})
+
 it('WebSocket 认证、实例订阅替换与空订阅按协议工作', async () => {
   const mock = createMockServer({password: 'mock-password'})
   mock.server.listen(0, '127.0.0.1')

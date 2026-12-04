@@ -19,6 +19,17 @@ const args = read('../../module/config/argument/args.json')
 const menu = read('../../module/config/argument/menu.json')
 const template = read('../../config/template.json')
 const storageCatalog = read('../../assets/stats/storage_items/catalog.json')
+// 示例快照按稳定 ID 记录。目录新增项目不代表扫描过，不能用数组位置分配数量。
+const storageQuantities = {
+  PrototypeGearPartsT5: 153, GearDesignPlanGunT5: 46, GearDesignPlanTorpedoT5: 20,
+  GearDesignPlanAntiAirT5: 46, GearDesignPlanPlaneT5: 58, SecretDesignPlanT5: 1,
+  CognitiveChips: 32791, CognitiveChipsII: 1204, PlateGeneralT4: 881, PlateGunT4: 497,
+  PlateTorpedoT4: 1659, PlateAntiAirT4: 1266, PlatePlaneT4: 1628, PrototypeGearPartsT4: 745,
+  Ultra_High_Purity_Metals: 5015, Military_Grade_Electronic_Components: 3584,
+  HBX_Blend_Gunpowder: 3785, High_Durability_Elastomers: 5634, Superconductive_Metals: 4230,
+  Corrosion_Resistant_Alloys: 5297, GearDesignPlanGunT4: 699, GearDesignPlanTorpedoT4: 859,
+  GearDesignPlanAntiAirT4: 884, GearDesignPlanPlaneT4: 753, SecretDesignPlanT4: 767,
+}
 const contract = read('../src/api/contract.json')
 // Modify by MHY, 移除喵语（MIAO）中文语言包（nanoda 傲娇风格）
 const locales = Object.fromEntries(['zh-CN', 'zh-TW', 'en-US', 'ja-JP'].map(lang => [lang, read(`../../module/config/i18n/${lang}.json`)]))
@@ -684,25 +695,26 @@ export function createMockState({ empty = false } = {}) {
         const result = { instance: name, category: params.category, month: params.month, metrics: [], series: [], tables: [], notes: [] }
         if (params.category === 'storage') {
           result.notes = [name === 'demo-alt' ? '尚未运行仓库统计任务。' : '最近完整扫描：2026-10-03 00:00:00；复核 12 页。', '刷新只读取已有快照，运行仓库统计任务后才更新数量。']
-          const quantities = [153, 46, 20, 46, 58, 1, 32791, 1204, 881, 497, 1659, 1266, 1628, 745, 5015, 3584, 3785, 5634, 4230, 5297, 699, 859, 884, 753, 767]
-          const iconOf = item => 'storage:' + item.templates[0].replace('assets/stats/', '').replace('.png', '')
-          const indexOf = item => storageCatalog.items.indexOf(item)
+          const iconOf = item => storageCatalog.version >= 2 ? 'storage:templates/' + item.warehouse_template
+            : 'storage:' + item.templates[0].replace('assets/stats/', '').replace('.png', '')
+          const amountOf = item => name === 'demo-alt' ? null : storageQuantities[item.id] ?? null
+          const singleItem = params.storage_item != null
           // 单品历史按 storage_item 过滤；当前库存不请求序列（include_series=false）。
-          const items = params.storage_item ? storageCatalog.items.filter(item => iconOf(item) === params.storage_item) : storageCatalog.items
-          result.series = params.include_series === false ? [] : items.map(item => {
-            const index = indexOf(item)
+          const items = singleItem ? storageCatalog.items.filter(item => iconOf(item) === params.storage_item) : storageCatalog.items
+          result.series = params.include_series === false ? [] : items.filter(item => singleItem || item.templates?.length || amountOf(item) !== null).map(item => {
+            const amount = amountOf(item)
             return {
               key: item.id, label: item.name, icon: iconOf(item),
-              points: name === 'demo-alt' ? [] : [8, 3, 1, 0]
+              points: amount === null ? [] : [8, 3, 1, 0]
                 .filter(days => days < (params.days ?? 7))
                 .map(days => ({t: Math.floor((Date.now() - days * 86400000) / 1000) * 1000000,
-                  v: Math.max(1, quantities[index] - days * 3), s: '仓库统计（cn）'})),
+                  v: Math.max(1, amount - days * 3), s: '仓库统计（cn）'})),
             }
           })
-          result.tables = [{title: '仓库物品', note: result.notes.join(' '), columns: ['图标', '物品', '分类', '数量', '状态'],
+          result.tables = [{key: 'storage_items', title: '仓库物品', note: result.notes.join(' '), columns: ['图标', '物品', '分类', '数量', '状态'],
             rows: items.map(item => {
-              const index = indexOf(item)
-              return [iconOf(item), item.name, item.group, name === 'demo-alt' ? null : quantities[index], name === 'demo-alt' ? '未扫描' : '已复核']
+              const amount = amountOf(item)
+              return [iconOf(item), item.name, item.group, amount, name === 'demo-alt' ? '未扫描' : amount === null ? '未发现' : '已复核']
             })}]
         } else if (params.category === 'resources') {
           result.series = reportSeries([

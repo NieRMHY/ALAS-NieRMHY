@@ -27,6 +27,26 @@ describe('刷新智能换船状态', () => {
 })
 
 describe('前端模拟服务', () => {
+  it('按仓库模板标识读取单品，区分未扫描、未发现和已复核', () => {
+    const {dispatch} = createMockState()
+    const read = params => dispatch('statistics.report', {instance: 'demo-main', category: 'storage', ...params})
+    const chip = 'storage:templates/TEMPLATE_COGNITIVE_CHIPS_II'
+    const voucher = 'storage:templates/TEMPLATE_CAMPAIGN_OUTFIT_VOUCHER'
+    const inventory = read({include_series: false})
+    expect(inventory.series).toEqual([])
+    const rows = inventory.tables[0].rows
+    expect(rows.find(row => row[0] === chip).slice(3)).toEqual([1204, '已复核'])
+    expect(rows.find(row => row[0] === voucher).slice(3)).toEqual([null, '未发现'])
+    const history = read({storage_item: chip})
+    expect(history.series.map(item => item.key)).toEqual(['CognitiveChipsII'])
+    expect(history.series[0].points.at(-1).v).toBe(1204)
+    expect(read({storage_item: voucher}).series[0].points).toEqual([])
+    expect(read({storage_item: ''}).tables[0].rows).toEqual([])
+    const empty = read({instance: 'demo-alt', storage_item: chip})
+    expect(empty.tables[0].rows[0].slice(3)).toEqual([null, '未扫描'])
+    expect(empty.series[0].points).toEqual([])
+  })
+
   it('活动候选按实例包名隔离，切换地区时刷新旧选择', () => {
     const {dispatch} = createMockState()
     const schema = dispatch('schema.get', {language: 'zh-CN'})
