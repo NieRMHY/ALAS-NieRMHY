@@ -54,12 +54,12 @@ CAPABILITY_CN = {
 # 冬季任务与执行信息（物品名与赛季表一致）。能力状态来自当前仓库的实际资源：
 #   cutlery        SELECT_CUTLERY / TEMPLATE_CUTLERY / POST_CUTLERY 全套
 #   ink_cartridge 只有 SELECT_INK_CARTRIDGE，无仓库模板、无岗位「生产中」图
-#   sachet/clock/battery 只有普通物品 id，没有任何选择/仓库/岗位素材
+#   sachet/clock/battery 已随上游补到 SELECT 选择图，仓库模板与岗位图仍缺失
 #   plum_blossom_sachet 是 4055 梅花香包，不是本任务的 3039 香囊，禁止混用
 _EXECUTION = {
     'sachet': {
         'line': None,
-        'capability': CAPABILITY_NO_ASSETS,
+        'capability': CAPABILITY_SELECT_ONLY,
         'dependencies': (('cloth', 1),),
         'note': '普通香囊 3039；梅花香包 4055 是另一物品，不能替代',
     },
@@ -77,15 +77,15 @@ _EXECUTION = {
     },
     'clock': {
         'line': None,
-        'capability': CAPABILITY_NO_ASSETS,
+        'capability': CAPABILITY_SELECT_ONLY,
         'dependencies': (),
-        'note': '普通钟表 3054',
+        'note': '普通钟表 3054；有 SELECT 图，缺仓库与岗位模板',
     },
     'battery': {
         'line': None,
-        'capability': CAPABILITY_NO_ASSETS,
+        'capability': CAPABILITY_SELECT_ONLY,
         'dependencies': (('sulfuric_acid', 1),),
-        'note': '普通蓄电池 3055；前置硫酸 3045 也未接入',
+        'note': '普通蓄电池 3055；前置硫酸 3045 只有 SELECT 图，均缺仓库与岗位模板',
     },
 }
 
@@ -96,8 +96,8 @@ DEPENDENCY_ITEMS = {
         'note': '只有 SELECT 图，无仓库/岗位模板',
     },
     'sulfuric_acid': {
-        'item_id': 3045, 'cn': '硫酸', 'capability': CAPABILITY_NO_ASSETS,
-        'note': '没有任何识别素材',
+        'item_id': 3045, 'cn': '硫酸', 'capability': CAPABILITY_SELECT_ONLY,
+        'note': '只有 SELECT 图，无仓库/岗位模板',
     },
 }
 

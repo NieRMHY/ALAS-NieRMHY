@@ -80,13 +80,12 @@ class QuotaCatalogTest(unittest.TestCase):
 
     def test_asset_audit_matches_capabilities(self):
         tasks = {task['key']: task for task in quota.WINTER_TASKS}
-        self.assertEqual(tasks['ink_cartridge']['capability'], quota.CAPABILITY_SELECT_ONLY)
-        for key in ('sachet', 'clock', 'battery'):
-            self.assertEqual(tasks[key]['capability'], quota.CAPABILITY_NO_ASSETS)
+        for key in ('ink_cartridge', 'sachet', 'clock', 'battery'):
+            self.assertEqual(tasks[key]['capability'], quota.CAPABILITY_SELECT_ONLY)
         self.assertEqual(quota.DEPENDENCY_ITEMS['cloth']['capability'],
                          quota.CAPABILITY_SELECT_ONLY)
         self.assertEqual(quota.DEPENDENCY_ITEMS['sulfuric_acid']['capability'],
-                         quota.CAPABILITY_NO_ASSETS)
+                         quota.CAPABILITY_SELECT_ONLY)
 
     def test_plum_blossom_sachet_is_not_used_for_sachet(self):
         for task in quota.WINTER_TASKS:

@@ -130,6 +130,25 @@ module/island_planner/          # 岛屿生产规划器（工具页任务，移�
 6. 派遣走固定顺序：点空岗 → `ISLAND_SELECT_CHARACTER_CHECK` 时按角色筛选器 `select_character`（切换体力排序后查找 `WorkerJuu`；筛选按钮、弹窗和列表刷新由共享选择器超时重试）→ `ISLAND_SELECT_PRODUCT_CHECK` 时 `select_product` 选中产品，`ensure_select_product_material` 发现种子/鱼苗/饲料不足则跳转对应商店页签补买后重来 → `POST_MAX` + `POST_ADD_ORDER` 确认。商店只列出账号已解锁的商品，未解锁的商品不占格子，后续格子整体前移（如国际服未解锁洋葱时，苗圃商店草莓格子上是棉花；未解锁虾、小龙虾、蟹时，鱼苗商店「其他」页签的鱿鱼从第 5 格移到第 2 格），因此 `buy_shop_item` 以商品图标在整页范围内模板搜索（`ISLAND_SHOP_ITEM_SEARCH_OFFSET`，相似度 `ISLAND_SHOP_ITEM_SIMILARITY`=0.93，种子包外观相同只有图案不同，阈值低了会认错），找不到时超时放弃购买而不会点到别的商品；`tests/test_island_seed_shop_search.py` 用国际服苗圃、农田、果园与鱼苗商店截图校验定位。补货目标（如农田 `seed_number`）只是尽力而为：点击购买后购买弹窗 3 秒内不关闭（岛币不足时游戏提示资源不足、把数量重置为 1 并保持弹窗）即视为购买失败，`buy_shop_item` 点弹窗右上角 ✕（固定坐标 `ISLAND_SHOPPING_CLOSE`，无模板）关闭后返回产品选择页；本轮任务内同一材料不再尝试同样多的数量，库存已够页面「当前/需求」中的单次需求就直接派遣，不够时只补差到单次需求，仍失败则跳过该岗位（`plan_select_product_material` 决定）；
 7. 全部安排完成后，把所有岗位完成时间与 6 小时兜底值取最小，`config.task_delay(target=...)` 预约下次运行。
 
+岗位生命周期的返回值是这些流程的契约：`post_open` 未打开（岗位未解锁）返回 False，`post_get_stay`/`post_get_and_close` 超时返回 False，`post_close` 超时返回 False。直产模式（§6「直产模式」）把这些 False 一律当作「本轮不要继续点这个岗位」，由 `recover_production_dispatch` 退回岗位管理页；普通模式沿用各任务原有的失败分支。
+
+### 直产模式（IslandDirectProduction，默认关闭）
+
+`IslandDirectProduction.Enable`（默认 false）打开后，生产类任务改为「按配置轮换、在派遣页现查」：不读成品仓库，也不按库存缺口排产。这是与常规模式并列的第二条路径，两条路径的选择只由这个开关决定。
+
+| 任务 | 打开后的排产口径 |
+| --- | --- |
+| 农田/果园/苗圃（`island_farm.py`） | 跳过 `check_inventory_and_prepare_lists`；候选为本区 `CropTargets`/阈值 > 0 且当季允许的作物，按 `direct_slot_plan` 轮换；岗位非空闲（`direct_post_is_idle` 不成立）直接跳过；`plant_config` 的默认作物只补到配置岗位数 |
+| 矿山/林场（`island_mine_forest.py`） | 跳过仓库扫描；`Min*` > 0 的产物轮换，剩余岗位按 `DefaultOre`/`DefaultWood` 补到 `MineSilver`/`CutElegant` 个；每次产量按 `PRODUCT_UNITS`（煤炭/自然之木 8）折算 |
+| 牧场/渔场（`island_rancher.py`、`island_fishery.py`） | 牧场只扫磨坊原料，岗位开关与饲料门槛（`ranch_feed_action`）仍然先于派遣执行；渔场跳过鱼获库存，只按 `Min*` > 0 的鱼种轮换，鱼苗数量仍按 `buy_max` 现查 |
+| 店铺（`island_shop_base.py` 及五个店铺） | 跳过 `get_warehouse_counts`，改用本轮 `post_products` 上限、`get_priority_production` 与套餐分解生成候选；`produce_check` 判为缺料时记入 `direct_material_shortages` 并补做该套餐的基础餐品（每种最多一批） |
+| 商区经营（`island_business.py`） | 跳过按库存替换季节品；`_direct_business_fallbacks` 只在该店季节商品选不中时换一次配置的 `SeasonalFallback`，然后再走空货架补位 |
+| 制造（`island_manufacture.py`） | 跳过仓库扫描，材料是否足够以选品页确认按钮颜色为准；重试上限降为 1 次；冬季配额仍按缺口派有限批次 |
+
+公共原语都在 `Island` 上：`direct_product_order`/`direct_slot_plan` 用 `IslandDirectProduction.Cursors`（`stored`，隐藏项）按组记录上次轮到的产品，每次运行推进一格，重启后接着轮换；`direct_post_is_idle` 要求看到「选择角色」入口且不是工作中/已完成；`confirm_production_dispatch` 只点一次 `POST_ADD_ORDER`，并必须观察到回到岗位管理页才返回 True；`open_confirmed_working_post` 复开同一岗位直到看到 `ISLAND_WORKING` 才记录时间；`recover_production_dispatch` 失败时抛 `GameStuckError`，遇到 `ERROR1` 抛 `GameBugError`。这些检查是有意的「正向前进才记账」：确认按钮不可用按未派遣处理，避免重复下单。
+
+默认关闭时的行为与之前完全一致：稳定 19 格预设、85% 工时口径、跨店备料、冬季账本与国服走位都不读该开关；打开它也不会改写货架菜单，只影响下一次派遣。
+
 ### 店铺排产（IslandShopBase）
 
 ```mermaid
@@ -164,13 +183,13 @@ flowchart TD
 | `island_rancher.py` | 磨坊 + 牧场 | `IslandRancher` | 默认按禽肉、鲜肉库存下限补养；「四岗持续养殖」开启后，鸡猪达到库存下限后仍续养，牛羊仍按各自开关。持续模式下，饲料仓库未读到时用派遣页复核；只有完整的「持有/需求」数字确认缺料，才尝试进磨坊加工。缺料、派遣失败或读不到完成时间时，两小时后复查。牧场和渔场合并计时，优先使用最早的到期时间。 |
 | `island_fishery.py` | 渔场养殖 | `IslandFishery` | 鱼苗商店分淡水/海水/其他页签；按每苗产量反推购买数；体力门槛 98；鲤鱼（淡水）、马鲛鱼（海水）每苗产 4，识别图取自国际服截图，尚无岗位「生产中」图，工作中的鲤鱼/马鲛鱼岗位按未知产品处理。黑鲷鱼（物品 5106）同样没有「生产中」图；已有海水鱼苗、选品、选中确认及仓库图，可设 `MinBlackPorgy`（默认 0），规划器按 `UnlockedFish` 决定是否纳入；产品选择页找不到目标产品时用 `back_to_postmanage_from_dispatch` 逐层退回，不再点无效的岗位关闭按钮导致卡死；读取库存后、安排养殖前先调用 `island_fish_meat.py` 兑换鱼肉（冬季只抬兑换目标），兑换后仍不足普通 `MinFreshwaterFishMeat`/`MinSaltwaterFishMeat` 时按缺口养最优鱼苗（未知鱼肉库存不补苗，已在产鱼苗从需求中扣除），各鱼兑换时保留养殖底线 |
 | `island_fish_meat.py` | 鱼肉加工（移植自 ALAS） | `IslandFishMeatExchange`（混入渔场） | 岛屿主页「商店」→ 侧栏第 7 项「鱼肉加工」→ 淡水/海水子页签；鱼卡 OCR 鱼名与库存，按产量从高到低只换到目标数量，各鱼保留渔场的养殖底线（`MinBass`/`MinKoiCarp`/`MinMackerel`/`MinYellowfinTuna`）；侧栏、确认弹窗、获得物品弹窗按颜色识别（EN 通用弹窗资源不匹配），点过「商店」后才点侧栏；`run_fish_meat_exchange` 返回 `{鱼肉ID: 兑换后持有数量}`（读取失败为 `None`），无论成功、失败还是部分失败都执行 `_leave_fish_meat_page` 回到岛屿主页，渔场随后才能继续岗位流程；目标全为 0 时不进入商店页 |
-| `island_mine_forest.py` | 矿山/林场 | `IslandMineForest` | 仓库顺序不固定，自实现「OCR 品名 → 读数字」库存扫描（`ITEM_CN_NAMES` 同时收录中文名与国际服英文名首词）；每岗每次产 4 个、各产物有单次派遣最大次数；体力门槛 80；派遣先补各类 `Min*` 库存缺口（计入在产数量，按仓库库存升序轮转，受空岗数量限制），有富余岗位时再按 `MineSilver`/`CutElegant` 的数量生产默认品种，超出的空岗闲置 |
+| `island_mine_forest.py` | 矿山/林场 | `IslandMineForest` | 仓库顺序不固定，自实现「OCR 品名 → 读数字」库存扫描（`ITEM_CN_NAMES` 同时收录中文名与国际服英文名首词）；产物含煤炭（2700）与自然之木（2800），每岗每次默认产 4 个、这两种 8 个（`PRODUCT_UNITS`/`_units_per_run`），单次派遣最大次数与其余产物一样按 `PRODUCT_MAX_RUNS` 限制（均为 12）；体力门槛 80；派遣先补各类 `Min*` 库存缺口（计入在产数量，按仓库库存升序轮转，受空岗数量限制），有富余岗位时再按 `MineSilver`/`CutElegant` 的数量生产默认品种，超出的空岗闲置；收取后 `_settle_post_state_after_collect` 等岗位详情重新显示为「选择角色」或「工作中」，避免把仍盖在屏幕上的「获得物品」弹窗当成下一个岗位 |
 | `island_grill.py` | 乌鱼烤肉店 | `IslandGrill` | 最薄的店铺：仅声明 8 菜品、2 套餐、2 个岗位按钮（实际岗位数由 `IslandGrill.PostNumber` 决定，默认 1），全部逻辑走基类 |
 | `island_teahouse.py` | 白熊饮品 | `IslandTeahouse` | 季节高优先级饮品走固定坐标（不滑动不比色）；「迎春花茶优先生产」开关；为手动配置的季节饮品补注册防止 KeyError |
 | `island_restaurant.py` | 有鱼餐馆 | `IslandRestaurant` | 季节菜品自动切换槽位；覆盖 `select_product` 支持固定坐标季节菜 |
 | `island_juu_coffee.py` | 啾咖啡 | `IslandJuuCoffee` | 牛奶为特殊材料，扩展仓库读取与 `deduct_materials`；Friedrich 特殊角色开关 |
 | `island_juu_eatery.py` | 啾啾简餐 | `IslandJuuEatery` | 芝士/牛奶特殊材料约束；海鲜饭等无套餐产品 |
-| `island_manufacture.py` | 制造工坊 | `IslandManufacture` | 四产线（木工/电子/工业/手工）各按配置启用岗位；完全覆盖 `run()` 与排产规则（数量由材料检查决定）；滑动 2 次；产品连续 3 次找不到（多为科技未解锁）记入本批 `unavailable_products`，工业线铁钉足够时先试刀叉餐具、不可用则继续生产铁钉 |
+| `island_manufacture.py` | 制造工坊 | `IslandManufacture` | 四产线（木工/电子/工业/手工）各按配置启用岗位；完全覆盖 `run()` 与排产规则（数量由材料检查决定）；滑动 2 次；产品连续 3 次找不到（多为科技未解锁）记入本批 `unavailable_products`，工业线铁钉足够时先试刀叉餐具、不可用则继续生产铁钉；本轮新增精选木桶/装饰画（木工）、钟表/蓄电池（电子）、硫酸/火药（工业）、手套/香囊（手工）八个产品，选择图是无文字图标，其他服务器沿用国服图（`button_extract` 自动回退到 `assets/cn/`），识别回归见 `tests/test_island_manufacture_more_products_en.py`；进入选品页改为带 45 秒超时的 `self.loop`，超时或 `ERROR1` 时退回岗位管理页而不是继续等选角界面 |
 | `island_business.py` | 商区经营 | `IslandBusiness` | 5 商店 × 蓝/黄/深蓝/灰按钮状态机；分批经营（默认批 1=简餐/餐馆/咖啡，批 2=饮品/烤肉）；季节商品库存 <7 时替换 fallback；加成（30/20/10%）档位替换；深蓝容差收紧，休息中的灰按钮留到服务器次日；支持香蕉芒果饮品；开始经营后 `task_delay` 触发对应餐馆生产任务补货，后厨填岗先确认已从经营页签切回生产页签 |
 | `island_daily_gather.py` | 每日采集 | `IslandDailyGather` | 每日 03:10 / 18:00 两次；三槽位派角色，体力阈值 100，忽略 WorkerJuu；未能点击出发（体力或资金不足时为灰色）时不等待采集完成页面 |
 | `island_daily_interact.py` | 摸猫、JUU 速运、商区外送、每周照相 | `IslandDailyInteract` | 以「开发计划」任务图标模板判断任务是否可做；地点交互共用 `delivery_location_flow`；每周照相经任务详情的地图按钮（`WEEKLY_PHOTO_TASK_CHECK` 的 button）前往拍照点，以照相按钮被预览遮住确认拍照生效，再点空白关闭预览；失败 60 分钟重试 |
@@ -191,7 +210,7 @@ flowchart TD
 
 - **自然类 8 项**：走上段的持续库存下限叠加（`max(日常下限, Need + 100)`），配置仅保留 `Need_`，没有 `Done_`。
 - **餐品类 3 项**（禽肉土豆拼盘 100、芒果糯米饭 50、草莓夏洛特 25）：`island_winter_meals.py` 按「普通补货 → 冬季有限增产 → 闲时生产」调度。普通目标取 `max(MealNumber 库存下限, 一轮货架直售数量 + 各套餐递归耗用)`，跨店原料相加；八个原槽位（含重复项）顺序保留，仅在本轮运行中抬高目标或补入缺失商品。两岗都能接营业单时不为任务预留岗位；普通单因缺料等原因做不出时，有空岗仍可做库存已确认的其他任务餐品。在产队列不明时暂缓本店增产。任务目标再加未提交需求与 `MealBuffer`（默认 20），扣除已知仓库与在产数量后派单。日工时上限为「本店配置岗位数 × 24 小时 × 90% − 一轮货架补货及其整条配方工时」；货架按等级和实际配置服务员的加成估算，这只是补货容量，并非已经验证的日销量，较大的 `MealNumber` 库存下限也不会每天重复计费。芝士另留足直售、醒神套餐及普通夏洛特的全部需求，只有超出部分才能供任务夏洛特使用。当天各店已派工时 `spent` 与最近一次已知库存加在产 `totals` 存入按实例隔离的 `config/island/winter_meals_<实例>.json`；实际少产按实际量回账，已开工但数量未知保留预占，跨天清空二者。`Done_<物品>` 或需求为 0 只从下一轮起移除该任务的增量与提醒（已开工批次照常完成，店铺营业与闲时配置继续），恢复用户原有闲时生产；任务活跃时，相关餐品、任务芝士及消耗它们的挂机套餐都受有限配额约束。
-- **制造类 5 项**：只有刀叉餐具（`cutlery`）的选择/仓库/岗位素材齐全，其余香囊/墨盒/钟表/蓄电池只登记能力状态、不派产（`island_manufacture_quota.py`）。配额按「需求 − 已知库存 − 已知在制 − 本轮已下单」算，任何一项未知就挂起。工业线先执行显式 `Industrial.Products`，将新订单计入在制，再用剩余岗位补任务；未配置产品顺序时先补有限缺口，再回退铁钉，避免常驻回退占满任务岗位。已确认锁定的岗位不计入未知在制，未识别状态仍会暂停同产线配额。
+- **制造类 5 项**：只有刀叉餐具（`cutlery`）的选择/仓库/岗位素材齐全；香囊、钟表、蓄电池（以及蓄电池的前置硫酸）本轮补到选择图（`select_only`），仓库模板与岗位「生产中」图仍缺，和墨盒一样只登记能力状态、不派产（`island_manufacture_quota.py`）。配额按「需求 − 已知库存 − 已知在制 − 本轮已下单」算，任何一项未知就挂起。工业线先执行显式 `Industrial.Products`，将新订单计入在制，再用剩余岗位补任务；未配置产品顺序时先补有限缺口，再回退铁钉，避免常驻回退占满任务岗位。已确认锁定的岗位不计入未知在制，未识别状态仍会暂停同产线配额。
 
 库存严格读取当前可见的 6×2 仓库页。冬季啾啾简餐对芒果糯米饭和草莓夏洛特额外核对缺货：产地筛选后的两帧均为同一完整短列表，每张卡能唯一辨认且首帧数量可读，末尾有空格、无滚动条或第三排，才把未列出的任务餐品记为现货 0。全空、错页、有未识别卡、数字读取失败或在产不明均不作为补产依据；不使用旧库存、任务进度或单次模板未命中猜零。账本是最近巡检快照，期间销售、货运或手动提交会改变仓库；提醒阈值包含任务量、营业储备和缓冲，提交前仍需核对现货；餐品与制造品提交后勾选 `Done_` 或更新剩余需求，自然类无需标记、持续保有库存。自动提交保持关闭。芒果配置默认按本次要求使用 200，游戏原始任务表仍保留 250，显式 `Need_mango` 优先。
 
@@ -212,9 +231,9 @@ flowchart TD
    - `*NextTask.AwayCook`：该后厨闲时累积量最大的产品，没有则 None。
    - 商区 `Product1~5`：计划出售的菜品，按日销量降序。
    - `CropTargets`：三个区域所有作物都写明库存下限（目标剩余量 + 日缓冲，未使用为 0），因此规划后 `MinFarm` 等区域阈值不再生效。只为攒 PT 的闲时作物不计入目标（补种按库存/目标比例排序，计入会挤占真正需要的作物），只在日志中提示，由默认作物岗位数（`PlantPotatoes` 等）安排。
-   - 矿山/林场/渔场 `IslandMine/IslandForest/IslandFishery.Min*`：库存下限（目标剩余量 + 日缓冲），不用的为 0；求解前排除 AzurPilot 不生产的煤炭、自然之木和未配置的鱼种。闲时累积同作物只作提示（由 `MineSilver`/`CutElegant`/`PlantYellowfinTuna` 安排）。
+   - 矿山/林场/渔场 `IslandMine/IslandForest/IslandFishery.Min*`：库存下限（目标剩余量 + 日缓冲），不用的为 0；煤炭（`MinCoal`）与自然之木（`MinRaw`）已接入（默认 0，只在季节任务等目标需要时写非零），求解前仍排除未配置的鱼种。闲时累积同作物只作提示（由 `MineSilver`/`CutElegant`/`PlantYellowfinTuna` 安排）。
    - 牧场 `IslandRancher.MinChicken`（禽肉）/`MinPork`（鲜肉）取「计划日产量 + 目标剩余量」（按牧场科技等级放大，禽肉为副产物，每 3 批摊一次；用到时至少为 1），`Milk`/`Wool` 按计划是否养牛/羊开关。 开启「四岗持续养殖」后，规划器保留用户的牛羊开关，鸡猪运行时也不再按库存阈值停养。
-   - 制造业各产线 `Positions`：计划工作量需要的岗位数（不超过已解锁岗位与 2）；`WoodProcessing/ElectronicProcessing/Industrial/Handmade.Products`：把计划生产的产品按计划工作量降序写成 `a > b` 的生产顺序（该产线没有计划时留空，`island_manufacture.py` 沿用固定规则）。可产产品见 `settings_map.MANUFACTURE_PRODUCTS`（纸张/记事本/桌椅、墨盒、炭笔/电缆、布料/绳索，以及四个有识别图的季节手工品），求解前排除其余制造配方。
+   - 制造业各产线 `Positions`：计划工作量需要的岗位数（不超过已解锁岗位与 2）；`WoodProcessing/ElectronicProcessing/Industrial/Handmade.Products`：把计划生产的产品按计划工作量降序写成 `a > b` 的生产顺序（该产线没有计划时留空，`island_manufacture.py` 沿用固定规则）。可产产品见 `settings_map.MANUFACTURE_PRODUCTS`：纸张/记事本/桌椅/精选木桶/装饰画、墨盒/钟表/蓄电池、炭笔/电缆/硫酸/火药、布料/绳索/手套/香囊，以及四个有识别图的季节手工品；求解前排除其余制造配方（乌鱼烤肉的柠檬虾只有选择图，未进 `DISH_ITEM_IDS`，暂不规划，见 `tests/test_island_more_products_en.py`）。
    - 空余岗位（补种安排后剩余的空闲岗位）：闲时累积（为季节 PT）的产品写入默认产品设置。农田三区 `DefaultCrop`（默认小麦/橡胶/薰衣草）、矿山 `DefaultOre`、林场 `DefaultWood`、渔场 `DefaultFish` 选择默认产品，岗位数写 `PlantPotatoes`/`PlantRubber`/`PlantLavender`/`MineSilver`/`CutElegant`/`PlantYellowfinTuna`（配置名沿用旧名，含义是「默认产品的岗位数」）；`FillSparePosts` 打开时写满该区域已解锁岗位，没有闲时产品则取可生产产品里单位工作量价值最高的。岗位数 = 闲时产量换算的工作量 / 单岗位日工作量，向上取整，不超过已解锁岗位与该区域 `Positions` 配置。农田三区、矿山、林场、渔场的规划产能同样按 `Positions` 计算，超出配置的已解锁岗位视为不可用（区域任务只运行配置的岗位）。
 6. 无可行方案时不改配置，日志给出瓶颈（通常是岛币下限过高）。
 
@@ -462,8 +481,10 @@ stateDiagram-v2
 | `IslandPlan.IslandWalk.*` | 多行文本（走位规则） | 见 `module/island/island_walk.py` | 每条路线的走位规则，如 `up 3000, right 800, jump`（对所有控制方式生效）；`<路线>Enable` 勾选后由「全局配置」任务走一遍做校验 |
 | `IslandPlan.PlanShelfSlots` / `PlanVerifiedOnly` / `PlanMineVerified` | input/checkbox | 4 / true / true | 方案生成参数：上架格数（见 §6.5 口径，未配置时按店铺等级）、只排已验证可生产的商品、刷新前从日志挖掘白名单 |
 | `IslandPlan.PlanExtraMeals` | checkbox | false | 额外餐品排产：关闭时生产清单只排货架补货与赛季囤积，打开才用剩余工时生产不在货架上的商品（见 §6.5 口径） |
+| `IslandDirectProduction.Enable` / `Cursors` | checkbox/stored | false / {} | 直产模式开关与轮换游标（隐藏项）；默认关闭时所有岛屿生产任务走原逻辑，打开后按配置轮换并在派遣页现查材料，见 §6「直产模式」。装配在全部岛屿生产任务上（农田/牧场/渔场/矿山林场/五店/制造业/商区经营） |
+| `IslandMine.MinCoal` / `IslandForest.MinRaw` | 数值 | 0 / 0 | 煤炭 2700 / 自然之木 2800 的库存下限；默认 0 表示不主动补这两项，规划器只在任务目标需要时写非零 |
 | `IslandMine.MineSilver` / `IslandForest.CutElegant` | 数值 | 1 / 1 | 默认品种的岗位数；资源场要满产就设成与 `Positions` 相同：空岗先补各类 `Min*` 库存缺口，剩下的最多用此数生产 `DefaultOre`/`DefaultWood`，再多的空岗闲置，填 0 只补库存 |
-| `IslandMine.DefaultOre` / `IslandForest.DefaultWood` | select | Silver / Elegant | 空余岗位生产的默认矿石/木材（岗位数为 `MineSilver`/`CutElegant`） |
+| `IslandMine.DefaultOre` / `IslandForest.DefaultWood` | select | Silver / Elegant | 空余岗位生产的默认矿石/木材（岗位数为 `MineSilver`/`CutElegant`）；选项含 Coal / Raw，煤炭与自然之木每岗每次产 8 个 |
 | `IslandRestaurant/Teahouse/Grill/JuuEatery/JuuCoffee.PostNumber` | 数值 | 2/2/1/1/2 | 各店岗位数，方案生成器的日产能上限 = 岗位数 × 24 时 × 0.9（真机五家店都填 2） |
 
 关联关系：季节是唯一贯穿所有模块的横切配置，由 `SeasonConfig` 在各任务 `__init__` 时读取并缓存；店铺类任务的 `Meal{i}`+`MealNumber{i}` 成对声明 8 个排产槽位；`WorkerFilter`/`ChefFilter` 均为 `>` 分隔的角色优先级串，`WorkerJuu`（工作啾）作为通用回退。
@@ -500,7 +521,7 @@ stateDiagram-v2
 
 ## 13. 缓存与持久化
 
-- 持久化全部经由配置系统：`IslandAirDrop_LastSteal`（空投冷却）、`IslandDailyOrder_RejectCount`/`UrgentDetectRefreshTime`、`IslandPearlSell_BuyNextRun`/`NextPearlTradeTime` 等字段在任务运行中写入并随 `config.save()` 持久化，作为下次调度的锚点。
+- 持久化全部经由配置系统：`IslandAirDrop_LastSteal`（空投冷却）、`IslandDailyOrder_RejectCount`/`UrgentDetectRefreshTime`、`IslandPearlSell_BuyNextRun`/`NextPearlTradeTime` 等字段在任务运行中写入并随 `config.save()` 持久化，作为下次调度的锚点；直产模式的轮换位置存在 `IslandDirectProduction_Cursors`，按任务组记录上次轮到的产品，关闭开关后不再更新。
 - `island_season.py` 维护进程级单例 `_global_season_config`：首个任务创建后，后续任务传入新 config 时仅刷新季节值。同一调度进程内多次任务共享一个实例。
 - 内存账目（`warehouse_counts`、`post_check_meal`、`_reserved_targets`、`unavailable_characters`）每轮 `run()` 开头清空重建，不跨轮累计，避免上一轮的识别残留污染本轮决策。
 
@@ -530,6 +551,8 @@ stateDiagram-v2
 - **渔场与牧场共享资产**：`island_fishery.py` 同时导入 `island_fishery` 与 `island_rancher` 的 assets，且后置导入覆盖 `island.assets` 的旧同名定义——调整资源目录时保持导入顺序。
 - **补充其他服务器资源时连同覆盖文件一起提供**：不少岛屿资源靠 `.BUTTON.png` 把点击位置指向别处（岗位卡片标题 → 岗位格、页签 → 对侧页签、每周照相任务标题 → 地图按钮）。某服务器只放基础图而缺少对应 `.BUTTON.png` 时，`button_extract` 会把点击位置退化为识别区本身，表现为能识别但点错位置。国际服文案通常更长，裁剪时还需注意代码里写死的搜索区域：`DEVELOPMENT_PLAN_TASK_LIST_AREA` 宽 101 像素，任务名模板不能超过该宽度。
 - **赛季入口模板必须是整屏图**：`assets/cn/island_season_plan/ISLAND_SEASON_ENTRY.png` 是 1280×720 的整屏图（只在右上角「开发季」图标处有内容），`button_extract` 才会把检测区域生成为 `(926, 16, 982, 70)`。若退化成 56×54 的局部裁剪，区域会变成左上角 `(0, 0, 56, 54)`，`enter_season_page` 永远认不出入口，赛季页快照停更、缺口不再刷新、独占排产换不到下一件（真机 2026-10-02 至 10-10 的事故）。回归测试见 `tests/test_island_season_entry_asset.py`。
+- **选品图标是语言无关素材**：`SELECT_<产品>` 与 `SELECT_<产品>_CHECK` 只截图标本身（不含文字），国服图可直接给其他服务器用；`button_extract` 找不到 `assets/<server>/...` 时会把四个服务器都指向 `assets/cn/` 的同名图。新增这类物品时同时放一张国际服实机裁图到 `tests/fixtures/island_*_en/` 并写识别测试，避免只验国服。仓库模板（`TEMPLATE_*`）与岗位「生产中」图（`POST_*`）不在回退范围内，缺图时该物品只能「选中」，不能统计库存或在制。
+- **派遣页状态必须正向前进才记账**：`confirm_production_dispatch` 只有「点过 POST_ADD_ORDER 且回到岗位管理页」才算派遣成功，`open_confirmed_working_post` 只有看到 `ISLAND_WORKING` 才写完成时间；把这两处放宽成「点过就算」会重复下单或把失败当成在制。`post_open`/`post_close`/`post_get_stay`/`post_get_and_close` 返回 bool，直产模式依赖这些返回值决定是否 `recover_production_dispatch`。
 - **岛屿内禁用舰船获取弹窗**：`IslandUI.ui_additional` 固定 `get_ship=False`，岛屿流程的状态循环必须带 `get_ship=False` 的导航调用，否则可能误点宿舍相关弹窗。
 
 ## 17. 已知限制
@@ -539,14 +562,14 @@ stateDiagram-v2
 - 制造业部分季节物品（夏季茉莉精油、秋季花束）在季节表中保留但有意不配置制作；`filter_element` 复用了 `TEMPLATE_FILE_CABINET` 模板（资源未单独提取），为已知的临时妥协。
 - 货物黑名单目前只实现了 Milk 一种识别模板；缺货委托不依赖黑名单，由更换列表的库存颜色判断。更换列表的行定位与颜色阈值基于国际服截图（`tests/fixtures/island_cargo/`），国服若布局不同需另行校准。
 - 岛屿生产规划器只能控制制造业产线岗位数与产品顺序（`<产线>.Products`），不能指定各产品的产量比例；季节订单需在 `ExtraTargets` 手动填写；每日订单不参与规划。`data.py` 需在游戏更新后从 ALAS 重新复制，不要手改。
-- 第 5 季（冬季）数据已随 2026-11-05 的 ALAS 数据并入：活动 990027-990030、槽位 `activity_formula`（9900025-9900032）、采集原料 4043-4046、菜品 4051-4054、手工品 4055/4056 与整季日期、任务表都在 `data.py` 里，生产规划器照常规划冬季（回归见 `tests/test_island_winter_logic.py` 与 `test_island_planner.PlannerTaskTest`）。台服第 5 季日期为空（`tw: ''`），`resolve_season` 会退回按时间选择，台服 2026-11-19 前仍是第 4 季。本地「刷新生产/上架方案」与赛季常驻菜轮换在冬季仍然保持用户设置：常规自动刷新不因冬季报价已补齐而重排菜单。赛季任务表已补上冬季 16 项，其中自然类按运行时下限叠加、餐品类用 `island_winter_meals.py` 的备用产能与独立账本补缺口、制造类只有刀叉餐具素材齐全（其余挂起，见 `island_manufacture_quota.py`）；`island_winter_recipes.py` 从游戏原表读取四道冬菜的配方、工时、售价，结合材料成本计算利润；出现仍未识别的营业商品时，有限餐品增产与冬季达标提醒暂停。
+- 第 5 季（冬季）数据已随 2026-11-05 的 ALAS 数据并入：活动 990027-990030、槽位 `activity_formula`（9900025-9900032）、采集原料 4043-4046、菜品 4051-4054、手工品 4055/4056 与整季日期、任务表都在 `data.py` 里，生产规划器照常规划冬季（回归见 `tests/test_island_winter_logic.py` 与 `test_island_planner.PlannerTaskTest`）。台服第 5 季日期为空（`tw: ''`），`resolve_season` 会退回按时间选择，台服 2026-11-19 前仍是第 4 季。本地「刷新生产/上架方案」与赛季常驻菜轮换在冬季仍然保持用户设置：常规自动刷新不因冬季报价已补齐而重排菜单。赛季任务表已补上冬季 16 项，其中自然类按运行时下限叠加、餐品类用 `island_winter_meals.py` 的备用产能与独立账本补缺口、制造类只有刀叉餐具素材齐全（香囊/钟表/蓄电池/硫酸本轮补了选择图，仍缺仓库与岗位图，照旧挂起，见 `island_manufacture_quota.py`）；`island_winter_recipes.py` 从游戏原表读取四道冬菜的配方、工时、售价，结合材料成本计算利润；出现仍未识别的营业商品时，有限餐品增产与冬季达标提醒暂停。
 - 季节配方靠 `data.py` 的 `DIC_ISLAND_SLOT[<槽位>]['activity_formula']` 建立「配方 → 生产组」映射，`DIC_ISLAND_RESTAURANT_MENU_TO_RECIPE` 建立「餐厅菜单项 → 配方」映射；这两张表只列数据最新一季的配方（当前为第 5 季）。台服仍在上一个季节、或用 `Season=season_N` 指定旧季时，`IslandProductionPlanner.run` 会在扫描科技/目标与写配置之前按数据检查所选季节的季节配方（活动类型 5004）：缺 `activity_formula` 槽位或餐厅菜单时直接跳过并输出中文警告，手填的季节生产/上架方案保持不变，不再生成一份不含季节配方的方案去覆盖它们（Add by MHY）。这两张表都由 ALAS 按版本生成，等上游更新或台服追上进度，不要手改，也不要凭空补历史配方。
 - 各生产玩法每轮固定追加 6 小时兜底延时，依赖 `Duration` OCR 读取剩余时间，极端字体渲染下可能识别失败退化为兜底值。
 
 ## 19. 调试方法
 
 - 日志：阶段用 `logger.hr`（如「岛屿-农田」「珍珠购买阶段」），状态用 `[岛屿-xxx]` 前缀行；库存与生产计划均经 `_inv_cn`/`_products_cn` 翻译为中文输出，直接对照配置选项。
-- 离线测试：`uv run python -m unittest tests.test_island_shop_production` 用假 UI 驱动六类店铺的真实排产/配方逻辑，改 `island_shop_base.py` 后应先跑它。
+- 离线测试：`uv run python -m unittest tests.test_island_shop_production` 用假 UI 驱动六类店铺的真实排产/配方逻辑，改 `island_shop_base.py` 后应先跑它。直产模式看 `tests/test_island_direct_production.py`（轮换游标、确认只提交一次、失败关闭）；本轮新增识别用 `tests/fixtures/island_{manufacture,mine,more_products,post_state}_en/` 的实机裁图校验 `tests/test_island_manufacture_more_products_en.py`、`test_island_mine_coal_en.py`、`test_island_more_products_en.py`、`test_island_post_state_en.py`（导入时临时切到 en，重建 Button 以免沿用国服模板）。
 - 单玩法冒烟：多数模块文件底部保留 `if __name__ == '__main__'` 块（如 `IslandFarm.test()` 只跑仓库 OCR），可在模拟器在线时定点复现。
 - 卡死排查顺序：先看最后一行 `[岛屿-xxx]` 警告（提示哪个超时分支），再查对应按钮资源在当前服务器 `assets/<server>/island*/` 是否存在、坐标是否漂移。
 - 走位调参：在「全局配置」页改对应路线的规则（如 `right 4600, up 5100, right 1100`），勾上同名「校验」项，启用并运行一次该任务即可把这条路线走一遍核对落点；日志会打印 `[岛屿走位] <路线>: <规则>` 与每条路线的执行小节。真机/云手机上注意每次 App 重启后虚拟屏 id 会变化，走位依赖的桥接会短暂不可用。

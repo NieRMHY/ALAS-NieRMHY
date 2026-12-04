@@ -18,6 +18,7 @@ from module.island.island_season import SEASONAL_ITEMS
 from module.island.island_business_stock import BusinessStockCheckMixin
 # Add by MHY, 空货架补位：保护边界/格数复用独立纯逻辑模块
 from module.island.island_business_fill import protected_items, shelf_slots
+from module.exception import GameStuckError
 from datetime import timedelta
 
 from module.config.time_source import now as current_time
@@ -1064,6 +1065,8 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
 
     def run(self):
         logger.info("[岛屿-经营] === 开始经营模块 ===")
+        if self.direct_production:
+            logger.info("[岛屿-经营] 直产模式：按销售页的可售商品选择季节品与备选商品")
         self.goto_postmanage()
         self.device.sleep(1)
 
@@ -1096,9 +1099,9 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
         # 同一商店确认后仍是蓝色说明经营没有开始，再进去只会无限循环
         started_shops = set()
 
-        while True:
+        for _ in self.loop(timeout=600, skip_first=False):
             logger.info("[岛屿-经营] --- 处理商店 ---")
-            status = self._check_start_button_status()
+            status = self._check_start_button_status(skip_first=True)
 
             if status == 'blue':
                 self._has_seen_blue = True
@@ -1155,6 +1158,7 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
             else:
                 logger.info("[岛屿-经营] 按钮状态未知，跳过")
                 continue
+        raise GameStuckError("经营列表处理超时")
 
     # ===================================================================
     # 分批模式
@@ -1176,6 +1180,8 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
         Args:
             batch_shops: 当前批次的商店列表
         """
+        if self.direct_production:
+            return
         for shop_name, seasonal_map, fallback_key, product_filter, from_filter in self._SEASONAL_REPLACE_CHECKS:
             if not any(s['name'] == shop_name for s in batch_shops):
                 continue
@@ -1855,8 +1861,9 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
 
         return next_time
 
-    def _check_start_button_status(self):
-        self.device.screenshot()
+    def _check_start_button_status(self, skip_first=False):
+        if not skip_first:
+            self.device.screenshot()
         if self.appear(BUSINESS_START_BUTTON_BLUE, offset=30):
             return 'blue'
         if self.appear(BUSINESS_START_BUTTON_YELLOW, offset=30):
@@ -2182,14 +2189,30 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
 
         selected = 0
         clicked_areas = []
+        attempted = set()
+        configured = {p['name'] for p in products}
+        # 直产模式：季节品缺货时按配置的备选商品替换一次
+        fallbacks = self._direct_business_fallbacks(shop_name) if self.direct_production else {}
         # 逐个选择配置的餐品
         for p in products:
+            name = p['name']
+            if self.direct_production and name in attempted:
+                continue
+            attempted.add(name)
             area = self._click_business_product(p, clicked_areas if use_fill else ())
             if area:
                 selected += 1
                 clicked_areas.append(area)
+                continue
+            fallback = fallbacks.get(name)
+            if fallback and fallback['name'] not in attempted | configured:
+                attempted.add(fallback['name'])
+                fb_area = self._click_business_product(fallback, clicked_areas if use_fill else ())
+                if fb_area:
+                    selected += 1
+                    clicked_areas.append(fb_area)
         if use_fill:
-            return self._fill_empty_shelves(shop_name, {p['name'] for p in products},
+            return self._fill_empty_shelves(shop_name, attempted | configured,
                                             selected, clicked_areas)
         return selected
 
@@ -2275,6 +2298,17 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
             selected += 1
         return selected
 
+    def _direct_business_fallbacks(self, shop_name):
+        """直产模式下，本店季节商品缺货时按配置替换成的备选商品。"""
+        if not self.seasonal_replace_enabled or self.seasonal_threshold <= 0:
+            return {}
+        for shop, seasonal_map, fallback_key, _, _ in self._SEASONAL_REPLACE_CHECKS:
+            seasonal_info = seasonal_map.get(self.season)
+            if shop == shop_name and seasonal_info:
+                fallback_name = getattr(self.config, fallback_key, None)
+                return {seasonal_info['product_name']: self._find_product_by_name(shop_name, fallback_name)}
+        return {}
+
     def _match_business_product(self, p):
         """
         在餐品列表区域匹配餐品图标。
@@ -2286,11 +2320,10 @@ class IslandBusiness(BusinessStockCheckMixin, Island):
         if not b or not b.file:
             return None
         self.device.screenshot()
-        area_img = crop(self.device.image, self.BUSINESS_PRODUCT_AREA)
-        sim, btn = b.match_result(area_img)
+        sim, match = b.match_result(crop(self.device.image, self.BUSINESS_PRODUCT_AREA))
         if sim < 0.7:
             return None
-        old_area = btn.area
+        old_area = match.area
         new_area = (old_area[0] + self.BUSINESS_PRODUCT_AREA[0],
                     old_area[1] + self.BUSINESS_PRODUCT_AREA[1],
                     old_area[2] + self.BUSINESS_PRODUCT_AREA[0],

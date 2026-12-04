@@ -5,7 +5,7 @@
 三种饲料全部放弃，鸡饲料停在 14 < 50，养鸡岗位一直空闲。
 """
 import unittest
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import Mock
 
 from module.island.island_rancher import IslandRancher
@@ -115,6 +115,7 @@ class PartialFeedTest(unittest.TestCase):
             ocr_item_quantity=Mock(side_effect=lambda image, template, strict=False: None if strict else 0),
             _item_cn=lambda name: name,
         )
+        stub._scan_ranch_stock = MethodType(IslandRancher._scan_ranch_stock, stub)
         IslandRancher.warehouse_mill_ranch(stub)
         self.assertIsNone(stub.inventory_counts['mill']['chicken_feed'])
         self.assertIsNone(stub.inventory_counts['farm']['wheat'])
