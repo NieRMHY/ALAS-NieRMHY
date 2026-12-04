@@ -300,8 +300,10 @@ class StorageStatistics(StorageUI):
                           started_at=started_at, pages=scan.pages, catalog_version=catalog.version)
             from module.statistics.resource_flow import observe, session_for
             if session_for(self.config) is not None:
+                # Modify by MHY, 已确认数量的快照必须进入资源库存：tracked_ids 只覆盖带模板的常见物资，
+                # 同一遍扫描里经同页核对确认的其他物资也要更新库存，否则下游库存会漏项。
                 for item in items:
-                    if item['id'] in catalog.tracked_ids and item['amount'] is not None:
+                    if item['amount'] is not None:
                         observe(self.config, item['id'], item['amount'])
         except (ValueError, sqlite3.Error, OSError) as error:
             self.config.task_delay(success=False)

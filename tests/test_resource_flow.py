@@ -88,15 +88,22 @@ class ResourceFlowTests(unittest.TestCase):
         task.ui_goto_storage = Mock()
         task._storage_enter_material = Mock()
         task._scan_pass = Mock(return_value=SimpleNamespace(rows=[], pages=1))
-        catalog = Mock(servers=['cn'], version=1)
-        catalog.snapshot_items.return_value = [{'id': 'Chip', 'amount': 13393}]
+        # 扫描路径由 _scan_pass 替换：catalog 关闭连续截图分支，无需设备桩。
+        catalog = Mock(servers=['cn'], version=1, full=False)
+        # Reserve 没有模板（不在 tracked_ids），同页核对确认的数量同样要进入资源库存。
+        items = [{'id': 'Chip', 'amount': 13393}, {'id': 'Reserve', 'amount': 7}]
+        catalog.snapshot_items.return_value = items
         with flow.task_session('testpilot', 'StorageStatistics'), patch('module.storage.statistics.StorageCatalog', return_value=catalog), patch('module.storage.statistics.save_snapshot') as save:
             task.run()
         self.assertEqual(1, task._scan_pass.call_count)
         self.config.task_delay.assert_called_once_with(minute=10080)
         save.assert_called_once()
-        self.assertEqual(0, self.report()['total'])
-        self.assertEqual(13393, next(item for item in self.report()['resources'] if item['key'] == 'Chip')['current'])
+        self.assertEqual(items, save.call_args.args[2])
+        result = self.report()
+        self.assertEqual(0, result['total'])
+        resources = {item['key']: item for item in result['resources']}
+        self.assertEqual(13393, resources['Chip']['current'])
+        self.assertEqual(7, resources['Reserve']['current'])
 
     def test_single_campaign_final_read_keeps_last_oil_cost_in_its_task(self):
         from module.campaign.run import CampaignRun
