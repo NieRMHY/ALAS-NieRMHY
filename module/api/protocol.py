@@ -117,6 +117,7 @@ def _partial_update_schema(schema):
 
 class DockConfigureParams(InstanceParams):
     """共享扫描范围；跨字段校验由服务在事务内执行。"""
+    model_config = ConfigDict(json_schema_extra=_partial_update_schema)
     min_level: int = Field(ge=1, le=125, strict=True)
     max_level: int = Field(ge=1, le=125, strict=True)
     scan_attributes: StrictBool = None

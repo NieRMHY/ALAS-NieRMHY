@@ -157,7 +157,8 @@ Socket 地址始终由 `new URL('api/v1/ws', document.baseURI)` 生成，并按�
 - **仓库页取数与其他分类不同**：`storage` 分类请求 `include_series: false`（当前库存与时间窗口无关），统计页只渲染汇总卡与库存卡；单品历史在弹窗里用 `storage_item` 只读该物品。图标列 `storage:templates/<模板>` 默认走本地模板图，配置了自建图库才改用远端大图并把模板图留作 `fallbackSrc`。
 - **库存物品的身份是图标标识**：`StorageInventory` 用图标列（即 `storage_item` 的取值）当行 id，显示名与行序都不参与——刷新换序不丢选中、同名不同物品也不会串历史；图标为空时才退回行序，且只用于本地展示。单品历史按 `[实例, 图标, 天/月/周期]` 作为取数身份，切换后首帧是加载态，迟到的旧响应直接丢弃（`StorageInventory.test.ts`、`StorageItemHistory.test.tsx` 覆盖同名不同图标、重排行、乱序迟到与切实例）。
 - **船坞扫描按后端能力放开区域**：`ScanUpdate` 允许国服与国际服（`dock_scan.py` 支持 `cn`/`en`），日服与台服仍显示“仅支持国服与国际服”并禁用开始按钮；其它仅国服的任务不要顺手放开。`mind.scanUnsupported` 的文案与后端异常信息一致。
-- **批量应用待确认差异要先预览**（Add by MHY, 合并 upstream_nanoda 时适用）：扫描更新页的「应用全部可确认差异」只把 add/update/remove 整批提交，`resolve` 必须逐条指定目标卡片；确认前弹出预览列出整批条目与数量，提交时携带当前 `revision` 与预览时的 `pending_revision`。后端返回 `CONFLICT`（数据或待采纳差异已变）时前端重读 `dock.report` 再让人确认，不重试写请求；单条采纳仍走原 `dock.review`。
+- **船坞扫描选项以实例为准**：属性和技能复选框显示当前实例的配置；没有编辑的选项不会随扫描请求重新写入。只有完整 1–125 级的扫描才允许勾选覆盖，部分等级扫描会明确关闭覆盖。
+- **批量应用待确认差异要先预览**：预览列出整批 add/update/remove，`resolve` 仍须逐条指定目标卡片。预览时绑定实例、`revision` 和 `pending_revision`，任一变化都会关闭预览；确认只提交预览时的版本。后端返回 `CONFLICT` 时前端重读 `dock.report`，不重试写请求；单条采纳仍走 `dock.review`。
 - **舰队账本以表格为唯一写入面**：角色卡只读浏览，卡片上的「编辑」切回表格并定位该舰船（`?ship=<id>`）；详情弹窗只展示扫描到的字段，缺失一率显示「未读取」，不用稀有度规则补猜数值。批量「选中备用副本」「删除选中记录」与单条删除同一套草稿，保存前不写库。
 - **虚拟滚动阈值 40 条**：`FleetVirtualViews` 只在列表 ≥40 条时启用；统计表格默认每页 25 行、任务计划通常不足 40 条，本轮没有把统计表、任务计划、实例标签、插件列表、提交历史接进虚拟滚动，避免与本地 FLIP 动画、横向标签贴边与表格自动列宽互相打架。调大每页行数或实例数量时先复核 DOM 规模。
 - **插件主题按本地槽位实现**：`src/plugins/` 只消费 `pages`/`panels`/`navigationView`/`overviewView`/`scheduler`/`styles`/`replaceSchedulerStyles`/`icons`；`theme.navigation` 停靠位置与 `theme.overview` 块顺序未实现，不要为了插件把外壳改成多布局模型。`PluginThemeViews` 的导航 items 必须来自本地真实路由，禁止恢复 stock 侧栏入口。插件 `global` 样式可以覆盖本地主题变量，但不能替代或删除 `public/theme.css`、本地主题家族和材质轴。

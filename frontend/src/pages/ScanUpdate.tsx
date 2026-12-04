@@ -10,14 +10,8 @@ import {useFleetPreference} from '../fleet-tech/preferences'
 import type {Parameters} from '../api/generated'
 
 // Add by MHY, 移植 upstream_nanoda：船坞扫描可额外读取基础属性/技能等级，并支持整船替换。
-type DockConfigureParams = Parameters['dock.configure'] & {scan_attributes?: boolean; scan_skills?: boolean; overwrite_scan?: boolean}
-// dock.applyPending 由后端生成契约后进入 Parameters；生成前用局部描述调用，生成后自然收敛。
-type DockApplyPendingParams = {instance: string; revision: string; pending_revision: string}
-/** 预览时绑定的三个版本：实例、账本版本与待确认差异版本，提交时只传这两个版本。 */
-type BatchPreview = {instance: string; revision: string; pending_revision: string}
-const requestApplyPending = (params: DockApplyPendingParams) =>
-  (api as unknown as {request: (method: 'dock.applyPending', params: DockApplyPendingParams) => Promise<DockReport>})
-    .request('dock.applyPending', params)
+type ScanOptions = Pick<Parameters['dock.configure'], 'scan_attributes' | 'scan_skills' | 'overwrite_scan'>
+type BatchPreview = Parameters['dock.applyPending']
 
 /** 批量应用的预览：只有 add/update/remove 会被整批采纳，resolve 需要逐条指定目标卡片。 */
 export function pendingBatch(changes: LedgerDifference[]) {
@@ -46,9 +40,13 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
   const publish = (value: DockReport) => {if (alive.current) onReport(value)}
   const {ui, instances, notify} = useApp(), connection = useConnection()
   const [min, setMin] = useFleetPreference<string>(instance, 'scan.min', '1'), [max, setMax] = useFleetPreference<string>(instance, 'scan.max', '125'), [error, setError] = useState(''), [progress, setProgress] = useState('')
-  const [attributes, setAttributes] = useFleetPreference<boolean>(instance, 'scan.attributes', false)
-  const [skills, setSkills] = useFleetPreference<boolean>(instance, 'scan.skills', false)
-  const [overwrite, setOverwrite] = useFleetPreference<boolean>(instance, 'scan.overwrite', false)
+  // Modify by MHY：实例报告是已保存配置，只暂存本页明确改动的选项。
+  const [scanEdits, setScanEdits] = useState<ScanOptions>({})
+  const setOption = (key: keyof ScanOptions, value: boolean) => setScanEdits(edits => ({...edits, [key]: value}))
+  const attributes = scanEdits.scan_attributes ?? report?.scan_attributes ?? true
+  const skills = scanEdits.scan_skills ?? report?.scan_skills ?? true
+  const fullRange = Number(min) === 1 && Number(max) === 125
+  const overwrite = fullRange && (scanEdits.overwrite_scan ?? report?.overwrite_scan ?? false)
   const [savedPath, setSavedPath] = useState('')
   const [targets, setTargets] = useState<Record<string, string>>({}), [removal, setRemoval] = useState('')
   // 批量应用的预览快照：实例、账本版本或差异版本任一项变化就作废，绝不悄悄改用新版本提交。
@@ -61,7 +59,7 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
   const pending = report?.pending_changes ?? [], safe = safeScanChanges(pending)
   const {counts, applicable, batchCount} = pendingBatch(pending)
   const reading = report?.pending_read
-  const disabled = locked || connection !== 'ready' || !report
+  const disabled = locked || connection !== 'ready' || !report || report.instance !== instance
   // Add by MHY：后端船坞扫描只支持 cn/en；jp/tw 仍按语种限制，不要顺手放开其它仅国服的任务。
   const startReason = pending.length ? ui('analysis.pendingBlock') : !current || current.status === 'running' || current.status === 'updating' ? ui('mind.scanRunning') : current.region && !['cn', 'en'].includes(current.region) ? ui('mind.scanUnsupported') : ''
   async function action(work: () => Promise<void>) {
@@ -74,10 +72,10 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
     await action(async () => {
       const low = Number(min), high = Number(max)
       if (!min.trim() || !max.trim() || !Number.isInteger(low) || !Number.isInteger(high) || low < 1 || high > 125 || low > high) throw new Error(ui('mind.invalidRange'))
-      const configure: DockConfigureParams = {instance, min_level: low, max_level: high,
-        scan_attributes: attributes, scan_skills: skills, overwrite_scan: overwrite && high >= 125 && low <= 1}
+      const configure: Parameters['dock.configure'] = {instance, min_level: low, max_level: high, ...scanEdits, overwrite_scan: overwrite}
       publish(await api.request('dock.configure', configure))
       if (!alive.current) return
+      setScanEdits({})
       await api.request('tasks.run', {instance, task: 'DockScan'}); notify(ui('mind.scanStarted'))
     })
   }
@@ -135,7 +133,7 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
       || preview.instance !== instance || preview.revision !== report.revision || preview.pending_revision !== report.pending_revision) return
     await action(async () => {
       try {
-        publish(await requestApplyPending({instance: preview.instance, revision: preview.revision, pending_revision: preview.pending_revision}))
+        publish(await api.request('dock.applyPending', preview))
       } catch (error) {
         // 版本冲突（数据或待采纳差异已变）时重新读取一次，界面换成最新的差异再让人确认。
         if (error instanceof ApiError && error.code === 'CONFLICT') publish(await api.request('dock.report', {instance}))
@@ -167,7 +165,7 @@ export function ScanUpdate({instance, report, locked, onReport, onBusy}: {instan
     <section className="mind-panel"><h2>1. {ui('analysis.startRead')}</h2><p>{ui('analysis.readFields')}</p><p>{ui('analysis.scanHint')}</p>
       <div className="mind-toolbar"><label>{ui('mind.minLevel')}<input type="number" min={1} max={125} value={min} disabled={disabled || !!startReason} onChange={e => setMin(e.target.value)}/></label><label>{ui('mind.maxLevel')}<input type="number" min={1} max={125} value={max} disabled={disabled || !!startReason} onChange={e => setMax(e.target.value)}/></label><button className="button primary" disabled={disabled || !!startReason} title={startReason} onClick={() => void run()}>{ui('analysis.scan')}</button>{scanning && <button className="button secondary" disabled={disabled} onClick={() => void action(async () => {await api.request('scheduler.stop', {instance})})}>{ui('mind.stop')}</button>}</div>
       {/* Add by MHY, 移植 upstream_nanoda：详情扫描按需开启，整船替换只在全范围扫描时允许。 */}
-      <div className="mind-toolbar ledger-scan-options"><label><input type="checkbox" checked={attributes} disabled={disabled || !!startReason} onChange={e => setAttributes(e.target.checked)}/>{ui('analysis.scanAttributes')}</label><label><input type="checkbox" checked={skills} disabled={disabled || !!startReason} onChange={e => setSkills(e.target.checked)}/>{ui('analysis.scanSkills')}</label><label title={ui('analysis.overwriteHint')}><input type="checkbox" checked={overwrite} disabled={disabled || !!startReason || Number(min) > 1 || Number(max) < 125} onChange={e => setOverwrite(e.target.checked)}/>{ui('analysis.overwriteScan')}</label></div>
+      <div className="mind-toolbar ledger-scan-options"><label><input type="checkbox" checked={attributes} disabled={disabled || !!startReason} onChange={e => setOption('scan_attributes', e.target.checked)}/>{ui('analysis.scanAttributes')}</label><label><input type="checkbox" checked={skills} disabled={disabled || !!startReason} onChange={e => setOption('scan_skills', e.target.checked)}/>{ui('analysis.scanSkills')}</label><label title={ui('analysis.overwriteHint')}><input type="checkbox" checked={overwrite} disabled={disabled || !!startReason || !fullRange} onChange={e => setOption('overwrite_scan', e.target.checked)}/>{ui('analysis.overwriteScan')}</label></div>
       {overwrite && <p className="muted">{ui('analysis.overwriteHint')}</p>}
       <div className="mind-toolbar"><label className="button secondary file-button">{ui('mind.import')}<input type="file" accept=".json,.csv,.xlsx" multiple disabled={disabled || !!pending.length} onChange={event => void upload(event, false)}/></label><label className="button secondary file-button">{ui('mind.screenshots')}<input type="file" accept="image/*" multiple disabled={disabled || !!pending.length} onChange={event => void upload(event, true)}/></label><button className="button secondary" disabled={disabled} title={ui('analysis.exportHint')} onClick={() => void exportShips()}>{ui('analysis.exportJson')}</button></div>
       <p>{ui('analysis.exportHint')}</p>{savedPath && <p role="status">{ui('analysis.exportSaved')} {savedPath}</p>}

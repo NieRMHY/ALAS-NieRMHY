@@ -448,17 +448,14 @@
             "type": "integer"
           },
           "scan_attributes": {
-            "default": null,
             "title": "Scan Attributes",
             "type": "boolean"
           },
           "scan_skills": {
-            "default": null,
             "title": "Scan Skills",
             "type": "boolean"
           },
           "overwrite_scan": {
-            "default": null,
             "title": "Overwrite Scan",
             "type": "boolean"
           }

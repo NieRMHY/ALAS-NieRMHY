@@ -150,6 +150,40 @@ describe('scan availability by game region', () => {
   })
 })
 
+describe('instance scan settings', () => {
+  const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', {name})
+  const configured = {...report, scan_attributes: true, scan_skills: false, overwrite_scan: true}
+  it('reads late instance settings and leaves untouched detail flags out of the write', async () => {
+    app.instances = [instance('cn')]
+    localStorage.setItem('azurpilot.fleet-view.v1.test.scan.attributes', 'false')
+    const view = page(undefined)
+    view.rerender(<ScanUpdate instance="test" report={configured} locked={false} onReport={onReport} onBusy={onBusy}/>)
+    expect(box('扫描基础属性').checked).toBe(true)
+    expect(box('扫描技能等级').checked).toBe(false)
+    expect(box('覆盖扫描').checked).toBe(true)
+    expect(api.request).not.toHaveBeenCalled()
+    vi.mocked(api.request).mockResolvedValue(configured)
+    fireEvent.click(screen.getByRole('button', {name: '扫描船坞'}))
+    await waitFor(() => expect(api.request).toHaveBeenCalledWith('dock.configure', {
+      instance: 'test', min_level: 1, max_level: 125, overwrite_scan: true,
+    }))
+  })
+
+  it('sends the edited flag and forces a partial scan to stay partial', async () => {
+    app.instances = [instance('en')]
+    vi.mocked(api.request).mockResolvedValue(configured)
+    page(configured)
+    fireEvent.click(box('扫描技能等级'))
+    fireEvent.change(screen.getAllByRole('spinbutton')[0], {target: {value: '60'}})
+    expect(box('覆盖扫描').disabled).toBe(true)
+    expect(box('覆盖扫描').checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', {name: '扫描船坞'}))
+    await waitFor(() => expect(api.request).toHaveBeenCalledWith('dock.configure', {
+      instance: 'test', min_level: 60, max_level: 125, scan_skills: true, overwrite_scan: false,
+    }))
+  })
+})
+
 describe('batch preview binding', () => {
   const openPreview = () => {
     fireEvent.click(screen.getByRole('button', {name: /应用全部可确认差异/}))

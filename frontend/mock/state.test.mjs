@@ -27,6 +27,14 @@ describe('刷新智能换船状态', () => {
 })
 
 describe('前端模拟服务', () => {
+  it('船坞配置保存显式选项，省略的选项保留原值', () => {
+    const {dispatch} = createMockState()
+    const configure = fields => dispatch('dock.configure', {instance: 'demo-main', min_level: 1, max_level: 125, ...fields})
+    expect(configure({scan_attributes: false, scan_skills: true, overwrite_scan: true}))
+      .toMatchObject({scan_attributes: false, scan_skills: true, overwrite_scan: true})
+    expect(configure({scan_skills: false})).toMatchObject({scan_attributes: false, scan_skills: false, overwrite_scan: true})
+  })
+
   it('按仓库模板标识读取单品，区分未扫描、未发现和已复核', () => {
     const {dispatch} = createMockState()
     const read = params => dispatch('statistics.report', {instance: 'demo-main', category: 'storage', ...params})
