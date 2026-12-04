@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime
+from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
@@ -91,7 +92,6 @@ class RecognitionTests(unittest.TestCase):
                          [('CognitiveChips', 32791), ('CognitiveChipsII', 1204)])
         self.assertTrue(all(65 <= card.area[1] and card.area[3] < 637 for row in rows for card in row))
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
     def test_live_scroll_and_rainbow_animation_preserve_unique_overlap(self):
         before, after = [recognize_rows(load_image(str(FIXTURES / name)), self.catalog)
                          for name in ['live_scroll_start.png', 'live_scroll_overlap.png']]
@@ -102,6 +102,16 @@ class RecognitionTests(unittest.TestCase):
         scan.append(after)
         self.assertEqual(len(scan.rows), 5)
         self.assertEqual(scan.rows[3][1].amount, 153)
+        # 数量读不出时退回图像核对，但门槛不能因此放松：像素改了就不同，候选不符也不同。
+        blinded = [[replace(card, amount=None) for card in row] for row in (before[-1], after[0])]
+        self.assertTrue(same_row(*blinded))
+        damaged = replace(blinded[0][0])
+        damaged.image = damaged.image.copy()
+        damaged.image[99:126, 25:127] = (32, 36, 50)
+        self.assertFalse(same_row([damaged], [blinded[1][0]]))
+        known = next(card for card in after[0] if card.identifier)
+        unconfirmed = replace(known, identifier=None, unconfirmed_identifiers=())
+        self.assertFalse(same_card(unconfirmed, replace(known, amount=None)))
 
     def test_live_glowing_item_remains_the_same_card(self):
         first, second = [StorageCard((0, 0, 128, 128), load_image(str(FIXTURES / f'live_glow_{n}.png')))
@@ -181,25 +191,40 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(quantities['GearDesignPlanTorpedoT4'], 859)
         self.assertEqual(quantities['SecretDesignPlanT4'], 767)
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
     def test_ambiguous_identity_continues_without_counting_its_candidates(self):
         image = self.images[3]
-        scores = self.catalog._scores
+        rows = detect_rows(image)
+        card = rows[0][0]
+        clean = recognize_rows(image, self.catalog, rows=detect_rows(image), target_only=True)
+        baseline = {item['id']: item['amount'] for item in self.catalog.snapshot_items(clean)}
+        materials = self.catalog.materials
+        real_scores = materials.scores
+        real = real_scores(card.image)
+        ranked = sorted(real, key=real.get, reverse=True)
+        self.assertGreaterEqual(len(ranked), 2)
+        first, second = ranked[:2]
 
-        def ambiguous(icon, context=None, identifier=None):
-            result = scores(icon, context, identifier)
-            if result and identifier is None and max(result, key=result.get) == 'GearDesignPlanGunT4':
-                return {'GearDesignPlanGunT4': .91, 'GearDesignPlanTorpedoT4': .90}
+        def ambiguous(icon, identifier=None, *, context=None):
+            result = real_scores(icon, identifier, context=context)
+            if identifier is None and icon is card.image:
+                # 目录 v2 的身份由素材模板决定；给这张卡制造 0.01 的次优差距，
+                # 低于最小差距门槛即视为身份歧义，两个候选都不能计入数量。
+                return {first: .91, second: .90}
             return result
 
-        with patch.object(self.catalog, '_scores', side_effect=ambiguous):
-            rows = recognize_rows(image, self.catalog, target_only=True)
+        with patch.object(materials, 'scores', side_effect=ambiguous):
+            rows = recognize_rows(image, self.catalog, rows=rows, target_only=True)
         self.assertIsNone(rows[0][0].identifier)
-        self.assertIsNotNone(rows[0][0].error)
+        self.assertIn('身份不确定', rows[0][0].error)
+        self.assertTrue({first, second} <= set(rows[0][0].unconfirmed_identifiers))
         quantities = {item['id']: item['amount'] for item in self.catalog.snapshot_items(rows)}
-        self.assertIsNone(quantities['GearDesignPlanGunT4'])
-        self.assertIsNone(quantities['GearDesignPlanTorpedoT4'])
-        self.assertEqual(quantities['SecretDesignPlanT4'], 767)
+        self.assertIsNone(quantities[first])
+        self.assertIsNone(quantities[second])
+        # 单卡歧义只影响该物品，同页其他物品的数量必须与干净识别一致。
+        for identifier, amount in baseline.items():
+            if identifier in (first, second):
+                continue
+            self.assertEqual(quantities[identifier], amount)
 
     def test_missing_number_templates_are_fatal_instead_of_skipping_every_item(self):
         with patch.object(self.catalog, 'read_amount', side_effect=StorageRecognitionError('仓库数字模板缺失')):
@@ -436,8 +461,11 @@ class InventoryDevice:
                 strips.append(image[y:y + 178, 130:1235])
         self.content = np.concatenate(strips)
         self.base = images[0]
+        # 真实截图的首行卡框上沿在 86，列表可视区从 80 到 637；v2 的网格与单屏核对按此几何。
+        self.window_top = 80
+        self.window_height = 637 - self.window_top
         self.position = .37
-        self.length = round(572 / len(self.content) * 496)
+        self.length = round(self.window_height / len(self.content) * 496)
         self.serial = 'test'
         self.swipes = []
         self.click_record_clear = Mock()
@@ -445,8 +473,8 @@ class InventoryDevice:
 
     def screenshot(self):
         image = self.base.copy()
-        offset = round((len(self.content) - 572) * self.position)
-        image[65:637, 130:1235] = self.content[offset:offset + 572]
+        offset = round((len(self.content) - self.window_height) * self.position)
+        image[self.window_top:637, 130:1235] = self.content[offset:offset + self.window_height]
         image[92:588, 1256:1265] = (25, 26, 38)
         y = 92 + round(self.position * (496 - self.length))
         image[y:y + self.length, 1256:1265] = (247, 211, 66)
@@ -456,7 +484,8 @@ class InventoryDevice:
     def swipe(self, start, end, **kwargs):
         self.swipes.append((start, end))
         if start[0] < 1235:
-            self.position = min(1., max(0., self.position + (start[1] - end[1]) / (len(self.content) - 572)))
+            self.position = min(1., max(0., self.position + (start[1] - end[1])
+                                         / (len(self.content) - self.window_height)))
         else:
             self.position = min(1., max(0., (end[1] - 92 - self.length / 2) / (496 - self.length)))
 
@@ -592,21 +621,24 @@ class TaskTests(unittest.TestCase):
         self.assertGreater(calls, 1)
         self.task.config.task_delay.assert_called_once_with(minute=10080)
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）的滚动条标定要求唯一重叠行，该用例的两行夹具待上游补齐')
-    def test_two_complete_rows_advance_without_waiting_for_a_partial_third_row(self):
+    def test_partial_page_aborts_and_keeps_old_snapshot(self):
+        # v2 每页固定读取三行完整材料；只剩两行可见时无法确认整页，必须明确中止，
+        # 不能把两行当成一页继续累计，也不能用部分结果覆盖旧快照。
+        save_snapshot('test', 'cn', [dict(id='old', name='旧记录', group='材料', amount=99)],
+                      started_at='2026-10-01', pages=3, catalog_version='old', database=self.path)
+        before = self.path.read_bytes()
         real_detect_rows = detect_rows
 
         def visible_rows(image, **kwargs):
             return real_detect_rows(image, **kwargs)[:2]
 
         with patch.object(self.module, 'detect_rows', side_effect=visible_rows):
-            self.task.run()
-        snapshot = latest_snapshot('test', database=self.path)
-        expected = json.loads((FIXTURES / 'expected.json').read_text(encoding='utf-8'))
-        self.assertEqual(compared_items(snapshot['items'], expected),
-                         {item['id']: item['amount'] for item in expected})
-        self.assertEqual(snapshot['pages'], 6)
-        self.task.config.task_delay.assert_called_once_with(minute=10080)
+            # 只剩两行时一行位移标定无法证明唯一重叠，必须直接中止而不是降级读取。
+            with self.assertRaisesRegex(StorageStatisticsError, '滚动条距离标定缺少唯一完整重叠行'):
+                self.task.run()
+        self.assertEqual(before, self.path.read_bytes())
+        self.task.device.click_record_clear.assert_not_called()
+        self.task.config.task_delay.assert_called_once_with(success=False)
 
     def test_fatal_next_page_error_stops_without_partial_commit_or_second_pass(self):
         def read(*args, **kwargs):
@@ -670,7 +702,6 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(compared_items(snapshot['items'], expected), expected)
         self.task.config.task_delay.assert_called_once_with(minute=10080)
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
     def test_same_page_movement_stops_without_repeating_confirmed_data(self):
         def frames(**kwargs):
             for _ in range(100):
@@ -680,12 +711,16 @@ class TaskTests(unittest.TestCase):
         self.task.loop = frames
         with patch.object(self.module, 'recognize_rows', wraps=recognize_rows) as reader, \
              patch.object(self.module, 'verify_targets') as verifier:
-            with self.assertRaisesRegex(StorageStatisticsError, '同页核对期间滚动条位置变化'):
+            # 页面在核对期间持续移动时，v2 不重复读取已确认的数据：丢掉同页基准、
+            # 拉回目标位置最多三次，仍未稳定就中止并保留旧快照。
+            with self.assertRaisesRegex(StorageStatisticsError, '滚动条未到达指定三行位置'):
                 self.task.run()
         reader.assert_called_once()
         verifier.assert_not_called()
         self.assertFalse(self.path.exists())
-        self.assertEqual(len(self.task.device.swipes), 3)
+        self.assertLessEqual(len(self.task.device.swipes), 6)
+        self.assertTrue(all(start[0] == end[0] == 1260 for start, end in self.task.device.swipes
+                            if start[0] >= 1235))
         self.task.device.click_record_clear.assert_not_called()
 
     def test_adb_scan_avoids_drag_fallback_clicks_and_preserves_all_items(self):
@@ -698,7 +733,6 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(compared_items(snapshot['items'], expected),
                          {item['id']: item['amount'] for item in expected})
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
     def test_pages_use_only_the_scrollbar_and_preserve_all_items(self):
         self.task.device = ObstructedInventoryDevice()
         self.task.run()
@@ -706,19 +740,27 @@ class TaskTests(unittest.TestCase):
         expected = json.loads((FIXTURES / 'expected.json').read_text(encoding='utf-8'))
         self.assertEqual(compared_items(snapshot['items'], expected),
                          {item['id']: item['amount'] for item in expected})
-        self.assertTrue(all(start[0] == end[0] == 1260 for start, end in self.task.device.swipes))
+        swipes = self.task.device.swipes
+        # 标定必须按住列表拖动（v2 用一行位移量测滑块响应），遮挡让首个落点读不出网格，
+        # 因此至少重标定一次；除此之外的翻页手势只能落在滚动条上，不能拖到材料卡片。
+        in_list = [(start, end) for start, end in swipes if start[0] < 1235]
+        self.assertGreaterEqual(len(in_list), 2)
+        self.assertLessEqual(len(in_list), len(self.module.CALIBRATION_DRAGS))
+        self.assertTrue(all(start[0] == end[0] == 1160 for start, end in in_list))
+        self.assertTrue(all(start[0] == end[0] == 1260 for start, end in swipes if start[0] >= 1235))
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
-    def test_persistent_grid_failure_keeps_old_snapshot_without_nudges(self):
+    def test_persistent_grid_failure_keeps_old_snapshot_without_moving_the_list(self):
         save_snapshot('test', 'cn', [dict(id='old', name='旧记录', group='材料', amount=99)],
                       started_at='2026-10-01', pages=2, catalog_version='old', database=self.path)
         before = self.path.read_bytes()
-        with patch.object(self.module, 'recognize_rows', side_effect=StorageRecognitionError('材料网格不完整')) as reader:
+        with patch.object(self.module, 'detect_rows', side_effect=StorageRecognitionError('材料网格不完整')), \
+             patch.object(self.module, 'recognize_rows') as reader:
             with self.assertRaisesRegex(StorageStatisticsError, '材料网格不完整'):
                 self.task.run()
-        reader.assert_called_once()
-        nudges = [start for start, _ in self.task.device.swipes if start[0] < 1235]
-        self.assertEqual(len(nudges), 0)
+        # 网格一直推导不出来时连标定都开始不了：不允许移动列表，也不允许读取任何物品。
+        reader.assert_not_called()
+        self.assertEqual([pair for pair in self.task.device.swipes if pair[0][0] < 1235], [])
+        self.assertLessEqual(len(self.task.device.swipes), 1)
         self.task.device.click_record_clear.assert_not_called()
         self.assertEqual(before, self.path.read_bytes())
 
@@ -736,12 +778,13 @@ class TaskTests(unittest.TestCase):
         self.assertTrue(all(start[0] == 1260 for start, _ in self.task.device.swipes))
         self.assertEqual(self.task.device.position, 0.)
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了 GRID_AREA 与仓库扫描路径，该用例的 v1 几何断言待上游补齐')
     def test_single_page_with_full_scroll_handle_is_complete(self):
         device = self.task.device
-        padding = np.full((38, device.content.shape[1], 3), (32, 36, 50), dtype=np.uint8)
+        # 单屏夹具：一页材料加补足窗口的留白，滚动条占满整条轨道，列表停在顶部。
+        padding = np.full((device.window_height - 534, device.content.shape[1], 3), (32, 36, 50), dtype=np.uint8)
         device.content = np.concatenate([device.content[:534], padding])
         device.length = 496
+        device.position = 0.
         self.task.run()
         snapshot = latest_snapshot('test', database=self.path)
         quantities = {item['id']: item['amount'] for item in snapshot['items']}

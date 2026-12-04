@@ -197,7 +197,11 @@ class StorageCatalog:
         card.identifier = identifier
         score = self._scores(card.image, card.context, identifier).get(identifier, -1.)
         if self.full and score < .90 and card.context is not None:
-            score = self.materials.scores(card.image, identifier, context=card.context)[identifier]
+            # 卡片上下左右 1–2px 的轮廓抖动会带进相邻像素；用 context 的 9 个采样相位
+            # 重新匹配同一身份，保留 .90 门槛，不拿相似度换物品。
+            score = max(score, max(
+                self.materials.scores(card.context[y:y + 128, x:x + 128], identifier).get(identifier, -1.)
+                for y in (1, 2, 3) for x in (1, 2, 3)))
         if self.full and .74 <= score < .90 and identifier in self.tracked_ids:
             score = self._legacy_scores(card.image, card.context, identifier).get(identifier, score)
         if score < .90:
@@ -474,13 +478,26 @@ def detect_rows(image, *, single_screen=False, expected_y=None, bottom=False):
 
 
 def same_card(left, right):
-    """重叠核对包含未知物品，不能只比较已知目标的名字。"""
-    if left.present != right.present or left.identifier != right.identifier or left.amount != right.amount:
+    """重叠核对包含未知物品；身份一致但数量读不出时按未知格的图像标准核对。"""
+    if left.present != right.present:
         return False
-    if left.identifier is not None:
-        # 已知格已经通过图标模板、次优差距及全部数量字形确认。
-        # 虹彩或闪光不能推翻相同身份和完整数量；尚未读出数量的格子不能通过。
-        return left.amount is not None
+    if left.identifier is not None and right.identifier is not None:
+        if left.identifier != right.identifier:
+            return False
+        if left.amount is not None and right.amount is not None:
+            # 已知身份且两侧都读出完整数量：数量一致即同一格，动画不能推翻这个结论。
+            return left.amount == right.amount
+        # 至少一侧数量没读出时身份一致仍不足以放行，继续按未知格标准做严格图像核对；
+        # 目录 v2 会把几乎所有材料登记身份，若仍要求「已知格必须读出数量」，
+        # 重叠行只要有一格反光遮住数字就无法拼接。
+    else:
+        if left.amount is not None and right.amount is not None and left.amount != right.amount:
+            return False
+        confirmed = left.identifier if left.identifier is not None else right.identifier
+        if confirmed is not None and confirmed not in (*left.unconfirmed_identifiers,
+                                                     *right.unconfirmed_identifiers):
+            # 未确认身份的一侧没把该身份列为候选，不能按同一格处理。
+            return False
     if (left.comparison_amount is not None and right.comparison_amount is not None
             and left.comparison_amount != right.comparison_amount):
         return False

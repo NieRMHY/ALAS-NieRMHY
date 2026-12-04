@@ -19,6 +19,10 @@ from module.ui.page import page_main, page_storage
 from module.ui.scroll import Scroll
 
 
+# 标定用的列表内拖动：默认约一行；落点被动画或遮挡盖住边框时换一个距离重试。
+CALIBRATION_DRAGS = ((541, 340), (541, 421), (541, 211))
+
+
 class StorageStatistics(StorageUI):
     """连续扫描材料仓库；无法确认完整列表时保留旧快照。"""
 
@@ -116,7 +120,7 @@ class StorageStatistics(StorageUI):
         last_error = '等待材料仓库稳定'
         regular_seen = False
         x = (scroll.area[0] + scroll.area[2]) // 2
-        calibration_y = (541, 340)
+        calibration_attempt = 0
         for image in self.loop(skip_first=False):
             action_ready = action.reached()
             if timeout.reached():
@@ -169,6 +173,15 @@ class StorageStatistics(StorageUI):
                 # 下一帧重新推导网格，不能把首帧未稳定的画面当成永久布局故障。
                 last_error = str(error)
                 layout = previous = None
+                if phase == 'calibrate' and calibration_attempt + 1 < len(CALIBRATION_DRAGS):
+                    # 标定落点恰好被动画/遮挡盖住边框时，等多久都不会恢复：回顶部换一个
+                    # 拖动距离重新标定。此时尚未读取任何数量，重试不影响统计结果。
+                    calibration_attempt += 1
+                    phase = 'top'
+                    self._scroll_materials((x, round(thumb)), (x, scroll.area[1] - 50))
+                    attempts = 0
+                    action.reset()
+                    timeout.reset()
                 continue
             current_layout = (tuple(row[0].area[1] for row in rows), tuple(pixels))
             if current_layout != layout:
@@ -185,7 +198,8 @@ class StorageStatistics(StorageUI):
                 origin_length = scroll.length
                 # 滑块有最小长度，拖动它十几个像素在大仓库可能直接跨过多行。
                 # 在列表内只拖约一行，保留完整重叠格来测量滑块响应。
-                self._scroll_materials((1160, calibration_y[0]), (1160, calibration_y[1]))
+                self._scroll_materials((1160, CALIBRATION_DRAGS[calibration_attempt][0]),
+                                       (1160, CALIBRATION_DRAGS[calibration_attempt][1]))
                 phase = 'calibrate'
                 layout = previous = None
                 action.reset()
@@ -194,8 +208,9 @@ class StorageStatistics(StorageUI):
             if phase == 'calibrate':
                 if abs(scroll.length - origin_length) > 2:
                     raise StorageRecognitionError('标定期间滚动条长度变化，无法确认材料行距')
+                drag = CALIBRATION_DRAGS[calibration_attempt]
                 pitch, scale = calibrate_scroll(origin_rows, rows, thumb - origin_thumb,
-                                                drag_distance=calibration_y[0] - calibration_y[1])
+                                                drag_distance=drag[0] - drag[1])
                 logger.attr('仓库滚动标定', f'行距 {pitch:.0f}px，三行滑块距离 {3 * pitch / scale:.2f}px')
                 calibrated = True
                 phase = 'top'

@@ -9,8 +9,9 @@ import cv2
 import numpy as np
 
 from module.base.utils import load_image
-from module.storage.statistics_recognition import (StorageCard, StorageCatalog, StorageRecognitionError,
-    StorageTraversal, calibrate_scroll, detect_rows, is_purple, recognize_rows, same_targets, verify_targets)
+from module.storage.statistics_recognition import (StorageCard, StorageCatalog, StorageItemRecognitionError,
+    StorageRecognitionError, StorageTraversal, calibrate_scroll, detect_rows, is_purple, recognize_rows,
+    same_targets, verify_targets)
 
 FIXTURES = Path(__file__).parent / 'fixtures/storage_statistics'
 
@@ -20,12 +21,10 @@ class ThreeRowPagingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.catalog = StorageCatalog()
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了身份与分数口径，该用例的 v1 断言待上游补齐')
     def test_float_matching_keeps_legacy_uint8_scores_and_confidence(self):
         for name in ('page_3.png', 'page_4.png', 'live_rainbow_plan_phase.png'):
             with self.subTest(image=name):
                 card = detect_rows(load_image(str(FIXTURES / name)))[0][0]
-                actual = self.catalog._scores(card.image, card.context)
                 color = cv2.resize(card.image, (96, 96), interpolation=cv2.INTER_AREA)[5:13, 5:13].mean(axis=(0, 1))
                 phases = [cv2.resize(card.context[y:y + 128, x:x + 128], (96, 96),
                                      interpolation=cv2.INTER_AREA)
@@ -37,12 +36,29 @@ class ThreeRowPagingTests(unittest.TestCase):
                     score = max(cv2.minMaxLoc(cv2.matchTemplate(phase[:74], template.astype(np.uint8),
                                                                cv2.TM_CCOEFF_NORMED))[1] for phase in phases)
                     legacy[identifier] = max(legacy.get(identifier, -1.), score)
-                self.assertEqual(actual.keys(), legacy.keys())
-                for identifier in legacy:
-                    self.assertAlmostEqual(actual[identifier], legacy[identifier], delta=.00001)
-                ranks = sorted(legacy, key=legacy.get, reverse=True)
-                expected = ranks[0] if legacy[ranks[0]] >= .90 else None
-                self.assertEqual(self.catalog.identify(card.image, card.context), expected)
+                # 模板转 float32 不能改变旧版匹配分数：与 uint8 基线逐项对齐。
+                floating = self.catalog._legacy_scores(card.image, card.context)
+                self.assertEqual(floating.keys(), legacy.keys())
+                for identifier, score in legacy.items():
+                    self.assertAlmostEqual(floating[identifier], score, delta=.00001)
+                # 目录 v2 的整目录核对必须走素材模板，不能静默回落到旧版 25 项目录。
+                materials = self.catalog.materials.scores(card.image)
+                self.assertEqual(self.catalog._scores(card.image, card.context), materials)
+                ranked = sorted(materials.items(), key=lambda entry: entry[1], reverse=True)
+                top, score = ranked[0]
+                margin = score - ranked[1][1]
+                try:
+                    identified = self.catalog.identify(card.image, card.context)
+                except StorageItemRecognitionError as error:
+                    identified = error
+                if score >= .90 and margin >= .022:
+                    self.assertEqual(identified, top)
+                elif .74 <= score < .90 and top in self.catalog.tracked_ids and margin >= .022:
+                    # 彩底反光压低绝对分数时，只有旧版模板同样唯一命中同一物品才放行。
+                    self.assertEqual(identified, top)
+                    self.assertGreaterEqual(self.catalog._legacy_scores(card.image, card.context)[top], .90)
+                else:
+                    self.assertIsInstance(identified, StorageItemRecognitionError)
 
     def test_native_overlap_calibrates_three_row_distance(self):
         before = detect_rows(load_image(str(FIXTURES / 'scrollbar_top.png')))
@@ -85,18 +101,25 @@ class ThreeRowPagingTests(unittest.TestCase):
             self.assertTrue(all(same_targets(a, b) for a, b in zip(full, targets)))
             self.assertTrue(all(card.comparison_amount is None for row in targets for card in row))
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了身份与分数口径，该用例的 v1 断言待上游补齐')
-    def test_purple_boundary_skips_identity_and_amount_matching(self):
+    def test_purple_materials_are_counted_and_damaged_numbers_stay_unknown(self):
         image = load_image(str(FIXTURES / 'purple_boundary.png'))
         raw = detect_rows(image)
         self.assertTrue(is_purple(raw[-1][0].image))
-        with patch.object(self.catalog, 'identify', wraps=self.catalog.identify) as identify, \
-             patch.object(self.catalog, 'read_amount', wraps=self.catalog.read_amount) as amount:
-            rows = recognize_rows(image, self.catalog, target_only=True)
-        self.assertTrue(all(card.identifier is None and card.amount is None for card in rows[-1]))
-        self.assertEqual(identify.call_count, 14)
-        amount.assert_not_called()
-        self.assertTrue(all(not is_purple(call.args[0]) for call in identify.call_args_list))
+        rows = recognize_rows(image, self.catalog, target_only=True)
+        boundary = rows[-1]
+        # 目录 v2 把紫色材料也纳入统计口径：边界行不能再整行按紫色跳过，
+        # 每格要么给出目录身份，要么留下可诊断的失败原因，不能静默丢失。
+        for card in boundary:
+            self.assertTrue(card.identifier is not None or card.error)
+        purple_ids = [card.identifier for card in boundary if is_purple(card.image) and card.identifier]
+        self.assertGreaterEqual(len(purple_ids), 5)
+        # 数量仍逐格核对：被遮挡的数字保留未知并记录原因，身份照常登记，不能补零或沿用旧值。
+        damaged = next(card for card in boundary if card.amount is None)
+        self.assertIsNotNone(damaged.error)
+        self.assertIsNotNone(damaged.identifier)
+        self.assertNotEqual(damaged.amount, 0)
+        # 同一帧里可读的格子照常读完，紫色边界不阻塞其他材料。
+        self.assertTrue(any(isinstance(card.amount, int) for card in boundary))
 
     def test_early_purple_gifts_do_not_hide_later_rainbow_targets(self):
         rows = recognize_rows(load_image(str(FIXTURES / 'scrollbar_top.png')),
@@ -143,7 +166,6 @@ class ThreeRowPagingTests(unittest.TestCase):
         with self.assertRaisesRegex(StorageRecognitionError, '同页材料列数变化'):
             verify_targets(rows, previous, self.catalog)
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了身份与分数口径，该用例的 v1 断言待上游补齐')
     def test_same_page_horizontal_contour_jitter_preserves_native_counts(self):
         image = load_image(str(FIXTURES / 'page_3.png'))
         previous = recognize_rows(image, self.catalog, target_only=True)
@@ -175,13 +197,22 @@ class ThreeRowPagingTests(unittest.TestCase):
                         verify_targets(rows, previous, self.catalog)
                 verifier.assert_not_called()
 
-    @unittest.skip('目录 v2 迁移（上游 d5e5e606f）改了身份与分数口径，该用例的 v1 断言待上游补齐')
     def test_native_rainbow_plan_phase_preserves_identity_and_complete_counts(self):
         image = load_image(str(FIXTURES / 'live_rainbow_plan_phase.png'))
         rows = recognize_rows(image, self.catalog, target_only=True)
-        self.assertEqual({card.identifier: card.amount for row in rows for card in row if card.identifier},
-                         {'GearDesignPlanTorpedoT5': 21, 'GearDesignPlanAntiAirT5': 47,
-                          'GearDesignPlanPlaneT5': 59, 'SecretDesignPlanT5': 1})
+        recognized = {card.identifier: card.amount for row in rows for card in row if card.identifier}
+        plans = {'GearDesignPlanTorpedoT5': 21, 'GearDesignPlanAntiAirT5': 47,
+                 'GearDesignPlanPlaneT5': 59, 'SecretDesignPlanT5': 1}
+        for identifier, amount in plans.items():
+            self.assertEqual(recognized.get(identifier), amount)
+        # 目录 v2 会把同一帧的其他材料登记成 Material_* 身份；它们必须是目录里的真实身份、
+        # 数量可读，不能来自临时模板或凭空生成的名字。
+        catalog_ids = {item['id'] for item in self.catalog.items}
+        extras = {identifier: amount for identifier, amount in recognized.items() if identifier not in plans}
+        self.assertTrue(extras)
+        for identifier, amount in extras.items():
+            self.assertIn(identifier, catalog_ids)
+            self.assertIsInstance(amount, int)
         confirmed = verify_targets(detect_rows(image), rows, self.catalog)
         self.assertTrue(all(same_targets(a, b) for a, b in zip(rows, confirmed)))
 
