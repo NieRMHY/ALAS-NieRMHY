@@ -493,6 +493,7 @@ class GeneratedConfig:
     GemsFarming_VanguardLevelMax = 125
 
     # 配置组 `EventGeneral`
+    EventGeneral_UnifiedEvent = 'campaign_main'  # campaign_main
     EventGeneral_PtLimit = 0
     EventGeneral_TimeLimit = datetime.datetime(2023, 1, 1, 0, 0)
 
@@ -527,7 +528,6 @@ class GeneratedConfig:
     Coalition_Fleet = 'single'  # single, multi
 
     # 配置组 `CoalitionScuttle`
-    CoalitionScuttle_Sacrifice = 'vanguard'  # vanguard, flagship, vanguard_flagship
     CoalitionScuttle_Fleet1Affection = 0.0
     CoalitionScuttle_Fleet2Affection = 0.0
 
@@ -979,6 +979,10 @@ class GeneratedConfig:
     IslandPlan_PlanShelfSlots = 4
     IslandPlan_PlanExtraMeals = False  # True, False
 
+    # 配置组 `IslandDirectProduction`
+    IslandDirectProduction_Enable = False
+    IslandDirectProduction_Cursors = {}
+
     # 配置组 `IslandFarm`
     IslandFarm_Positions = 3  # 1, 2, 3, 4
     IslandFarm_WorkerFilter = 'WorkerJuu'
@@ -1044,8 +1048,9 @@ class GeneratedConfig:
     # 配置组 `IslandMine`
     IslandMine_Positions = 1  # 1, 2, 3, 4
     IslandMine_MineSilver = 1  # 0, 1, 2, 3, 4
-    IslandMine_DefaultOre = 'Silver'  # Copper, Aluminium, Iron, Sulphur, Silver
+    IslandMine_DefaultOre = 'Silver'  # Copper, Aluminium, Iron, Sulphur, Silver, Coal
     IslandMine_WorkerFilter = 'WorkerJuu'
+    IslandMine_MinCoal = 0
     IslandMine_MinCopper = 50
     IslandMine_MinAluminium = 50
     IslandMine_MinIron = 50
@@ -1055,11 +1060,12 @@ class GeneratedConfig:
     # 配置组 `IslandForest`
     IslandForest_Positions = 1  # 1, 2, 3, 4
     IslandForest_CutElegant = 1  # 0, 1, 2, 3, 4
-    IslandForest_DefaultWood = 'Elegant'  # Practical, Selected, Elegant
+    IslandForest_DefaultWood = 'Elegant'  # Practical, Selected, Elegant, Raw
     IslandForest_WorkerFilter = 'WorkerJuu'
     IslandForest_MinElegant = 50
     IslandForest_MinPractical = 50
     IslandForest_MinSelected = 50
+    IslandForest_MinRaw = 0
 
     # 配置组 `IslandDailyGather`
     IslandDailyGather_WorkerFilter = ''
@@ -1314,6 +1320,9 @@ class GeneratedConfig:
     # 配置组 `Dock`
     Dock_MinLevel = 1
     Dock_MaxLevel = 125
+    Dock_ScanAttributes = True
+    Dock_ScanSkills = True
+    Dock_OverwriteScan = False
 
     # 配置组 `FleetRotation`
     FleetRotation_Enabled = False
@@ -1416,6 +1425,8 @@ class GeneratedConfig:
     EmulatorManagement_ForceScheduledRestart = False
     EmulatorManagement_RestartIntervalHours = 4
     EmulatorManagement_DeepRestartAfterFailures = 0
+    EmulatorManagement_LoggedInElsewhereEnable = False
+    EmulatorManagement_LoggedInElsewhereWaitMinutes = 30
 
     # 配置组 `EmulatorManager`
     EmulatorManager_EnableRemoteSSH = False  # True, False

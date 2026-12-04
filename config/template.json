@@ -159,7 +159,9 @@
       "ScheduledEmulatorRestart": false,
       "ForceScheduledRestart": false,
       "RestartIntervalHours": 4,
-      "DeepRestartAfterFailures": 0
+      "DeepRestartAfterFailures": 0,
+      "LoggedInElsewhereEnable": false,
+      "LoggedInElsewhereWaitMinutes": 30
     },
     "Storage": {
       "Storage": {}
@@ -850,6 +852,7 @@
   },
   "EventGeneral": {
     "EventGeneral": {
+      "UnifiedEvent": "campaign_main",
       "PtLimit": 0,
       "TimeLimit": "2023-01-01 00:00:00"
     },
@@ -1257,6 +1260,25 @@
       "GetNewShip": false,
       "ReachLevel": 0
     },
+    "Fleet": {
+      "Fleet1": 1,
+      "Fleet1Formation": "double_line",
+      "Fleet1Mode": "combat_auto",
+      "Fleet1Step": 3,
+      "Fleet2": 2,
+      "Fleet2Formation": "double_line",
+      "Fleet2Mode": "combat_auto",
+      "Fleet2Step": 2,
+      "FleetOrder": "fleet1_mob_fleet2_boss",
+      "SkipPreparation": false
+    },
+    "Submarine": {
+      "Fleet": 0,
+      "Mode": "do_not_use",
+      "AutoSearchMode": "sub_standby",
+      "DistanceToBoss": "2_grid_to_boss",
+      "AdvancedConfig": "# 弹药数\nammo: 7\n\n# 远洋支援数\nsupport: 1\n\n# 松鲷的狩猎范围\nrange:\n  - \"ONONOOO\"\n  - \"ONNNNOO\"\n  - \"NNNNNNO\"\n  - \"ONNHNNN\"\n  - \"NNNNNNO\"\n  - \"ONOONOO\"\n  - \"OOOOOOO\"\n\n# 规则\nrules:\n  battle_0: # 所有战斗\n    type: hunt  # 出击类型为狩猎\n    condition:  # 出击条件\n      ammo: \">2\"  # 弹药数大于2\n      enemy:  # 敌人类型为\n        - \"2C\"  # 中航\n        - \"3T\"  # 大运\n        - \"0E\"  # 未知敌人\n      in_range: true  # 在狩猎范围里\n    move: false # 不移动\n  battle_2: # 第二场战斗\n    type: call  # 出击类型为召唤\n    condition:  # 出击条件\n      ammo: \">=2\" # 弹药数大于等于2\n      support: \"!=0\" # 远洋支援数不等于0\n      enemy:  # 敌人类型为\n        - \"3*\"  # 所有大型舰队\n      in_range: false  # 不要求在狩猎范围里\n    move: false # 不移动\n  battle_-1:  # 最后一场战斗\n    type: call  # 出击类型为召唤\n    # 这里没写条件所以是必定出击\n    support: true # 远洋支援\n    move: true # 移动\n"
+    },
     "Emotion": {
       "Mode": "calculate",
       "IgnoreShipwreck": false,
@@ -1403,7 +1425,6 @@
       "Sensitive": false
     },
     "CoalitionScuttle": {
-      "Sacrifice": "vanguard",
       "Fleet1Affection": 0.0,
       "Fleet2Affection": 0.0
     },
@@ -1433,6 +1454,25 @@
       "StageIncrease": false,
       "GetNewShip": false,
       "ReachLevel": 0
+    },
+    "Fleet": {
+      "Fleet1": 1,
+      "Fleet1Formation": "double_line",
+      "Fleet1Mode": "combat_auto",
+      "Fleet1Step": 3,
+      "Fleet2": 2,
+      "Fleet2Formation": "double_line",
+      "Fleet2Mode": "combat_auto",
+      "Fleet2Step": 2,
+      "FleetOrder": "fleet1_mob_fleet2_boss",
+      "SkipPreparation": false
+    },
+    "Submarine": {
+      "Fleet": 0,
+      "Mode": "do_not_use",
+      "AutoSearchMode": "sub_standby",
+      "DistanceToBoss": "2_grid_to_boss",
+      "AdvancedConfig": "# 弹药数\nammo: 7\n\n# 远洋支援数\nsupport: 1\n\n# 松鲷的狩猎范围\nrange:\n  - \"ONONOOO\"\n  - \"ONNNNOO\"\n  - \"NNNNNNO\"\n  - \"ONNHNNN\"\n  - \"NNNNNNO\"\n  - \"ONOONOO\"\n  - \"OOOOOOO\"\n\n# 规则\nrules:\n  battle_0: # 所有战斗\n    type: hunt  # 出击类型为狩猎\n    condition:  # 出击条件\n      ammo: \">2\"  # 弹药数大于2\n      enemy:  # 敌人类型为\n        - \"2C\"  # 中航\n        - \"3T\"  # 大运\n        - \"0E\"  # 未知敌人\n      in_range: true  # 在狩猎范围里\n    move: false # 不移动\n  battle_2: # 第二场战斗\n    type: call  # 出击类型为召唤\n    condition:  # 出击条件\n      ammo: \">=2\" # 弹药数大于等于2\n      support: \"!=0\" # 远洋支援数不等于0\n      enemy:  # 敌人类型为\n        - \"3*\"  # 所有大型舰队\n      in_range: false  # 不要求在狩猎范围里\n    move: false # 不移动\n  battle_-1:  # 最后一场战斗\n    type: call  # 出击类型为召唤\n    # 这里没写条件所以是必定出击\n    support: true # 远洋支援\n    move: true # 移动\n"
     },
     "Emotion": {
       "Mode": "calculate",
@@ -3383,6 +3423,10 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandBusiness": {
       "BatchEnabled": true,
       "Batch1Shops": [
@@ -3467,6 +3511,10 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandFarm": {
       "Positions": 3,
       "WorkerFilter": "WorkerJuu",
@@ -3508,6 +3556,10 @@
       "FailureInterval": 120,
       "ServerUpdate": "00:00",
       "Sensitive": false
+    },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
     },
     "IslandRancher": {
       "ContinuousBreeding": false,
@@ -3559,11 +3611,16 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandMine": {
       "Positions": 1,
       "MineSilver": 1,
       "DefaultOre": "Silver",
       "WorkerFilter": "WorkerJuu",
+      "MinCoal": 0,
       "MinCopper": 50,
       "MinAluminium": 50,
       "MinIron": 50,
@@ -3577,7 +3634,8 @@
       "WorkerFilter": "WorkerJuu",
       "MinElegant": 50,
       "MinPractical": 50,
-      "MinSelected": 50
+      "MinSelected": 50,
+      "MinRaw": 0
     },
     "Storage": {
       "Storage": {}
@@ -3593,6 +3651,10 @@
       "FailureInterval": 120,
       "ServerUpdate": "00:00",
       "Sensitive": false
+    },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
     },
     "IslandRestaurant": {
       "PostNumber": 2,
@@ -3633,6 +3695,10 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandTeahouse": {
       "PostNumber": 2,
       "ChefFilter": "WorkerJuu",
@@ -3672,6 +3738,10 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandGrill": {
       "PostNumber": 1,
       "ChefFilter": "WorkerJuu",
@@ -3709,6 +3779,10 @@
       "FailureInterval": 120,
       "ServerUpdate": "00:00",
       "Sensitive": false
+    },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
     },
     "IslandJuuEatery": {
       "PostNumber": 1,
@@ -3748,6 +3822,10 @@
       "ServerUpdate": "00:00",
       "Sensitive": false
     },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
+    },
     "IslandJuuCoffee": {
       "PostNumber": 2,
       "ChefFilter": "WorkerJuu",
@@ -3786,6 +3864,10 @@
       "FailureInterval": 120,
       "ServerUpdate": "00:00",
       "Sensitive": false
+    },
+    "IslandDirectProduction": {
+      "Enable": false,
+      "Cursors": {}
     },
     "WoodProcessing": {
       "Positions": 2,
@@ -4027,7 +4109,10 @@
   "DockScan": {
     "Dock": {
       "MinLevel": 1,
-      "MaxLevel": 125
+      "MaxLevel": 125,
+      "ScanAttributes": true,
+      "ScanSkills": true,
+      "OverwriteScan": false
     },
     "Storage": {
       "Storage": {}

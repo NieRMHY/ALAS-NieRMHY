@@ -446,6 +446,21 @@
             "minimum": 1,
             "title": "Max Level",
             "type": "integer"
+          },
+          "scan_attributes": {
+            "default": null,
+            "title": "Scan Attributes",
+            "type": "boolean"
+          },
+          "scan_skills": {
+            "default": null,
+            "title": "Scan Skills",
+            "type": "boolean"
+          },
+          "overwrite_scan": {
+            "default": null,
+            "title": "Overwrite Scan",
+            "type": "boolean"
           }
         },
         "required": [
@@ -461,10 +476,164 @@
       "mutates": true,
       "params": {
         "$defs": {
+          "DockBaseStats": {
+            "additionalProperties": false,
+            "properties": {
+              "durability": {
+                "minimum": 0,
+                "title": "Durability",
+                "type": "integer"
+              },
+              "cannon": {
+                "minimum": 0,
+                "title": "Cannon",
+                "type": "integer"
+              },
+              "torpedo": {
+                "minimum": 0,
+                "title": "Torpedo",
+                "type": "integer"
+              },
+              "air": {
+                "minimum": 0,
+                "title": "Air",
+                "type": "integer"
+              },
+              "reload": {
+                "minimum": 0,
+                "title": "Reload",
+                "type": "integer"
+              },
+              "antiaircraft": {
+                "minimum": 0,
+                "title": "Antiaircraft",
+                "type": "integer"
+              },
+              "dodge": {
+                "minimum": 0,
+                "title": "Dodge",
+                "type": "integer"
+              },
+              "antisub": {
+                "minimum": 0,
+                "title": "Antisub",
+                "type": "integer"
+              }
+            },
+            "title": "DockBaseStats",
+            "type": "object"
+          },
           "DockCardChange": {
             "additionalProperties": false,
             "description": "按物理副本 ID 局部编辑底账；缺失 ID 表示新增。",
             "properties": {
+              "affinity": {
+                "anyOf": [
+                  {
+                    "maximum": 200,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Affinity"
+              },
+              "oil": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Oil"
+              },
+              "power": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Power"
+              },
+              "skills": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "maximum": 10,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Skills"
+              },
+              "base_stats": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DockBaseStats"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "detail_updated_at": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Detail Updated At"
+              },
+              "stars": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Stars"
+              },
+              "max_stars": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Max Stars"
+              },
               "id": {
                 "anyOf": [
                   {
@@ -618,10 +787,164 @@
       "mutates": true,
       "params": {
         "$defs": {
-          "MindShip": {
+          "DockBaseStats": {
             "additionalProperties": false,
-            "description": "导入的舰船字段与核对状态；额外经验用于补零散经验。",
             "properties": {
+              "durability": {
+                "minimum": 0,
+                "title": "Durability",
+                "type": "integer"
+              },
+              "cannon": {
+                "minimum": 0,
+                "title": "Cannon",
+                "type": "integer"
+              },
+              "torpedo": {
+                "minimum": 0,
+                "title": "Torpedo",
+                "type": "integer"
+              },
+              "air": {
+                "minimum": 0,
+                "title": "Air",
+                "type": "integer"
+              },
+              "reload": {
+                "minimum": 0,
+                "title": "Reload",
+                "type": "integer"
+              },
+              "antiaircraft": {
+                "minimum": 0,
+                "title": "Antiaircraft",
+                "type": "integer"
+              },
+              "dodge": {
+                "minimum": 0,
+                "title": "Dodge",
+                "type": "integer"
+              },
+              "antisub": {
+                "minimum": 0,
+                "title": "Antisub",
+                "type": "integer"
+              }
+            },
+            "title": "DockBaseStats",
+            "type": "object"
+          },
+          "DockImportShip": {
+            "additionalProperties": false,
+            "description": "舰船 JSON 可以包含扫描详情；保留旧记录的必需身份字段。",
+            "properties": {
+              "affinity": {
+                "anyOf": [
+                  {
+                    "maximum": 200,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Affinity"
+              },
+              "oil": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Oil"
+              },
+              "power": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Power"
+              },
+              "skills": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "maximum": 10,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Skills"
+              },
+              "base_stats": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DockBaseStats"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "detail_updated_at": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Detail Updated At"
+              },
+              "stars": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Stars"
+              },
+              "max_stars": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Max Stars"
+              },
               "name": {
                 "maxLength": 100,
                 "minLength": 1,
@@ -635,7 +958,6 @@
                 "type": "integer"
               },
               "rarity": {
-                "default": "",
                 "enum": [
                   "",
                   "N",
@@ -648,7 +970,6 @@
                 "type": "string"
               },
               "base_rarity": {
-                "default": "",
                 "enum": [
                   "",
                   "N",
@@ -670,16 +991,13 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
                 "title": "Extra Exp"
               },
               "review": {
-                "default": false,
                 "title": "Review",
                 "type": "boolean"
               },
               "source": {
-                "default": "",
                 "maxLength": 200,
                 "title": "Source",
                 "type": "string"
@@ -694,7 +1012,6 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
                 "title": "Group Type"
               },
               "full_star": {
@@ -706,7 +1023,6 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
                 "title": "Full Star"
               },
               "form": {
@@ -722,7 +1038,6 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
                 "title": "Form"
               }
             },
@@ -730,7 +1045,7 @@
               "name",
               "level"
             ],
-            "title": "MindShip",
+            "title": "DockImportShip",
             "type": "object"
           }
         },
@@ -750,7 +1065,7 @@
           },
           "ships": {
             "items": {
-              "$ref": "#/$defs/MindShip"
+              "$ref": "#/$defs/DockImportShip"
             },
             "maxItems": 5000,
             "minItems": 1,
@@ -844,6 +1159,39 @@
           "decisions"
         ],
         "title": "DockReviewParams",
+        "type": "object"
+      }
+    },
+    "dock.applyPending": {
+      "mutates": true,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "instance": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Instance",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Revision",
+            "type": "string"
+          },
+          "pending_revision": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Pending Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance",
+          "revision",
+          "pending_revision"
+        ],
+        "title": "DockPendingParams",
         "type": "object"
       }
     },
@@ -2596,6 +2944,18 @@
             "default": true,
             "title": "Include Series",
             "type": "boolean"
+          },
+          "storage_item": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Storage Item"
           }
         },
         "required": [

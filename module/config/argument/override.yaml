@@ -263,6 +263,26 @@ RaidAffection:
     StageIncrease: false
     GetNewShip: false
     ReachLevel: 0
+  Fleet:
+    Fleet1: &scuttle_hidden {display: hide, type: stored}
+    # 共斗与连战的队伍在游戏里选择，界面只开放实际生效的战斗模式。
+    Fleet1Formation: *scuttle_hidden
+    Fleet1Step: *scuttle_hidden
+    Fleet2: *scuttle_hidden
+    Fleet2Formation: *scuttle_hidden
+    Fleet2Step: *scuttle_hidden
+    FleetOrder: *scuttle_hidden
+    SkipPreparation: *scuttle_hidden
+    Fleet1Mode: &scuttle_combat_mode
+      display: display
+      value: combat_auto
+      option: [combat_auto, combat_manual, stand_still, drag_right, stand_still_in_the_middle, hide_in_bottom_left, hide_in_upper_left]
+    Fleet2Mode: *scuttle_combat_mode
+  Submarine: &scuttle_submarine
+    Mode:
+      option: [do_not_use, every_combat]
+    DistanceToBoss: *scuttle_hidden
+    AdvancedConfig: *scuttle_hidden
 
 Hospital:
   StopCondition:
@@ -397,6 +417,19 @@ CoalitionScuttle:
     StageIncrease: false
     GetNewShip: false
     ReachLevel: 0
+  Fleet:
+    Fleet1Mode: *scuttle_combat_mode
+    # 联盟的出战编队由游戏内配置，只显示战斗模式。
+    Fleet1: *scuttle_hidden
+    Fleet1Formation: *scuttle_hidden
+    Fleet1Step: *scuttle_hidden
+    Fleet2: *scuttle_hidden
+    Fleet2Formation: *scuttle_hidden
+    Fleet2Mode: *scuttle_combat_mode
+    Fleet2Step: *scuttle_hidden
+    FleetOrder: *scuttle_hidden
+    SkipPreparation: *scuttle_hidden
+  Submarine: *scuttle_submarine
 
 CoalitionSp:
   Scheduler:
